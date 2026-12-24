@@ -1,6 +1,6 @@
 // 결과는 이미 서버에서 확정됐다. 여기서는 두구두구 연출만 하고 순서를 바꾸지 않는다.
 import { face } from "./art.js";
-import { play } from "./sound.js";
+import { play, bgm } from "./sound.js";
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -26,11 +26,11 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
     if (!skip) {
       title.textContent = "오늘의 커피 담당은…";
       box.append(skipper);
+      play("drum");
       const pool = r.ranking.slice(0, Math.max(losers.length + 3, 6));
       for (let i = 0, delay = 60; i < 26 && !skip; i++, delay *= 1.09) {
         stage.replaceChildren(badge(pool[i % pool.length], "a"));
         stage.firstChild.classList.add("still");
-        play("drum");
         await wait(delay);
       }
       if (!skip) { stage.replaceChildren(el("div", "winner", "?")); await wait(500); }
@@ -41,6 +41,7 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
     stage.classList.toggle("many", many);
     stage.replaceChildren(...losers.map(x => badge(x, "k", `벌점 ${x.damage}점${x.tied ? " (동점 추첨)" : ""}`)));
     play("win");
+    bgm("lobby");
     const list = el("ol", "ranks");
     list.append(...r.ranking.map((x, i) => {
       const li = el("li", (x.penalty ? "danger " : "") + (x.id === myId ? "self" : ""));

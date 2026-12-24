@@ -1,50 +1,77 @@
-// 파일 없이 브라우저가 직접 만드는 효과음. 기본은 음소거.
-let ctx;
+// 생성한 음원 파일을 재생한다. 기본은 음소거이고, 켠 사람만 파일을 받는다.
+// 자주 나는 소리는 여러 개 중 하나를 골라 매번 다르게 들린다.
+const VARIANTS = { hit: 3, smack: 3, ko: 3 };
+const files = name => VARIANTS[name] ? Array.from({ length: VARIANTS[name] }, (_, i) => name + (i + 1)) : [name];
+const VOLUME = { boom: .55, zap: .4, laser: .35, crack: .4, flood: .5, gust: .35, hit: 1, smack: .35, ko: 1, near: .6, dash: .4, beep: .7, go: .7, alarm: .5, drum: .8, win: .9 };
+const MUSIC = .38;
+const buffers = {}, lastAt = {};
+let ctx, music, roll, wanted = null;
 export let muted = localStorage.getItem("sound") !== "on";
+
+export const soundLabel = () => muted ? "소리 켜기" : "소리 끄기";
+
+// 브라우저는 사용자가 한 번 누르거나 키를 치기 전에는 소리를 막는다.
+const silent = () => muted || !navigator.userActivation.hasBeenActive;
+
+/** 처음 필요할 때 한 번만 받아서 풀어 둔다. */
+const load = name => buffers[name] ??= fetch(`/assets/sound/${name}.ogg`).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b));
+
+function wake() {
+  if (!ctx) { ctx = new AudioContext(); Object.keys(VOLUME).flatMap(files).forEach(load); }
+  if (ctx.state === "suspended") ctx.resume();
+}
+
+function start(buffer, volume, loop = false) {
+  const s = ctx.createBufferSource(), v = ctx.createGain();
+  s.buffer = buffer; s.loop = loop; v.gain.value = volume;
+  s.connect(v).connect(ctx.destination);
+  s.start();
+  return { s, v };
+}
+
+export async function play(name) {
+  if (silent()) return;
+  wake();
+  // 운석이 한꺼번에 떨어져도 같은 소리가 뭉개지지 않게 간격을 둔다.
+  const now = performance.now();
+  if (now - (lastAt[name] ?? -999) < 70) return;
+  lastAt[name] = now;
+  const list = files(name), b = await load(list[Math.floor(Math.random() * list.length)]);
+  // 늦게 받아진 소리는 장면과 어긋나므로 버린다.
+  if (!muted && ctx.state === "running" && performance.now() - now < 250) {
+    if (name === "win") roll?.s.stop();   // 연출을 건너뛰면 드럼롤도 끊는다
+    const sound = start(b, VOLUME[name]);
+    if (name === "drum") roll = sound;
+  }
+}
+
+/** 배경음을 바꾼다. null이면 끈다. */
+export async function bgm(name) {
+  wanted = name;
+  if (silent()) return;
+  wake();
+  if (music?.name === name) return;
+  const b = name && await load(name);
+  if (muted || wanted !== name || music?.name === name) return;
+  if (music) { music.v.gain.setTargetAtTime(0, ctx.currentTime, .08); music.s.stop(ctx.currentTime + .5); }
+  music = name ? { name, ...start(b, MUSIC, true) } : null;
+}
+
+/** 크게 맞았을 때 배경음을 잠깐 낮춰 타격음을 살린다. */
+export function duck() {
+  if (!music) return;
+  const g = music.v.gain, t = ctx.currentTime;
+  g.cancelScheduledValues(t);
+  g.setValueAtTime(MUSIC * .25, t);
+  g.setTargetAtTime(MUSIC, t + .15, .15);
+}
+
 export function toggleSound() {
   muted = !muted;
   localStorage.setItem("sound", muted ? "off" : "on");
-  if (!muted) { ctx ??= new AudioContext(); ctx.resume(); play("beep"); }
+  if (!muted) { wake(); play("beep"); bgm(wanted); }
+  else if (music) { music.s.stop(); music = null; }
 }
 
-function tone(freq, to, time, type = "sine", volume = .15, delay = 0) {
-  const t = ctx.currentTime + delay, o = ctx.createOscillator(), v = ctx.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, t);
-  o.frequency.exponentialRampToValueAtTime(to, t + time);
-  v.gain.setValueAtTime(volume, t);
-  v.gain.exponentialRampToValueAtTime(.001, t + time);
-  o.connect(v).connect(ctx.destination);
-  o.start(t); o.stop(t + time);
-}
-
-/** 짧은 잡음: 부딪히는 소리의 거친 부분 */
-function noise(time, cutoff, volume) {
-  const n = Math.floor(ctx.sampleRate * time), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), v = ctx.createGain();
-  s.buffer = b; f.type = "lowpass"; f.frequency.value = cutoff; v.gain.value = volume;
-  s.connect(f).connect(v).connect(ctx.destination);
-  s.start();
-}
-
-const sounds = {
-  beep: () => tone(660, 660, .12, "triangle"),
-  go: () => tone(660, 1320, .35, "triangle", .2),
-  boom: () => tone(130, 35, .35, "sawtooth", .12),
-  zap: () => tone(1600, 200, .18, "square", .05),
-  hit: () => { noise(.16, 2600, .5); tone(170, 42, .24, "sine", .55); tone(520, 120, .12, "square", .08); },
-  smack: () => { noise(.08, 1500, .14); tone(150, 60, .1, "sine", .14); },
-  ko: () => { noise(.35, 1800, .6); tone(140, 30, .5, "sine", .6); tone(700, 90, .45, "square", .08, .06); },
-  near: () => { tone(900, 1500, .12, "triangle", .12); },
-  dash: () => tone(300, 700, .1, "triangle", .06),
-  heart: () => { tone(70, 50, .12, "sine", .4); tone(62, 45, .14, "sine", .3, .18); },
-  drum: () => tone(190, 90, .06, "triangle", .16),
-  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .22, "triangle", .15, i * .11)),
-};
-export function play(name) {
-  if (muted) return;
-  if (!ctx) { ctx = new AudioContext(); }
-  if (ctx.state === "running") sounds[name]();
-  else ctx.resume();
-}
+// 새로고침한 뒤 첫 조작에서 배경음을 다시 켠다.
+for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => bgm(wanted));

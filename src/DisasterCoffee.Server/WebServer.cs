@@ -45,6 +45,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
                 ".json" => "application/json",
                 ".webp" => "image/webp",
                 ".woff2" => "font/woff2",
+                ".ogg" => "audio/ogg",
                 _ => "text/plain; charset=utf-8",
             };
             files[name.Replace('\\', '/')] = (data, type, $"\"{Convert.ToHexStringLower(SHA256.HashData(data))[..16]}\"");

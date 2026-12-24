@@ -12,7 +12,7 @@
 [docs/실행방법.txt](docs/실행방법.txt)를 보세요. Windows용 ZIP은 GitHub Actions의 `Windows 빌드` 결과에서 받거나 직접 만들 수 있습니다.
 
 ```bash
-tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.1.0.zip
+tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.2.0.zip
 ```
 
 ## 개발
@@ -33,6 +33,6 @@ dotnet run -c Release --project tools/Runner -- load "<방장 주소>" 50 30 2
 ```
 
 `sim`은 전원 AI 경기의 피해 분포와 자리별 편차를, `load`는 50명 접속 시 전송량과 수신 간격을 잽니다.
-이미지는 `tools/art/build.py`가 생성 원본을 투명 처리해 아틀라스 한 장으로 묶은 것입니다.
+이미지는 `tools/art/build.py`가 생성 원본을 투명 처리해 아틀라스 한 장으로 묶은 것이고, 소리는 `tools/sound/build.py`가 CC0 녹음을 겹치고 생성한 배경음을 반복되게 다듬은 것입니다.
 
 설계 문서는 [PLAN.md](PLAN.md)에서 시작하세요. 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.

@@ -1,6 +1,6 @@
 // 경기 화면: 서버 스냅샷을 부드럽게 이어 그리고 HUD를 갱신한다. 판정은 하지 않는다.
 import { art, ready, draw, icon, skinOf, ringOf } from "./art.js";
-import { play, toggleSound, muted } from "./sound.js";
+import { play, bgm, duck, toggleSound, soundLabel } from "./sound.js";
 
 const HZ = 30, STEP = 1000 / HZ, DELAY = 1.6;   // 약 53ms 뒤를 그려 네트워크 흔들림을 흡수한다.
 const KIND = { Meteor: "원두 운석", Laser: "에스프레소 광선", Lightning: "번개", Floor: "바닥 붕괴", Gust: "돌풍", Flood: "커피 범람" };
@@ -62,7 +62,7 @@ export class GameView {
   }
 
   labels() {
-    this.soundButton.textContent = muted ? "소리 켜기" : "소리 끄기";
+    this.soundButton.textContent = soundLabel();
     this.calmButton.textContent = this.calm ? "흔들림 켜기" : "흔들림 줄이기";
     this.root.classList.toggle("calm", this.calm);
     if (this.autoButton) this.autoButton.textContent = this.auto ? "직접 플레이" : "자동 플레이";
@@ -133,7 +133,9 @@ export class GameView {
     if (!mine) { if (near) play("smack"); return; }
     this.shake = this.calm ? 0 : ko ? 34 : 24;
     if (!this.calm) this.freeze = performance.now() + (ko ? 150 : 90);
-    play(ko ? "ko" : "hit");
+    play("hit");
+    if (ko) play("ko");
+    duck();
     for (const n of [this.hurt, this.mine]) { n.classList.remove("on"); void n.offsetWidth; n.classList.add("on"); }
   }
 
@@ -320,7 +322,10 @@ export class GameView {
   onStrike(h, tick) {
     if (tick > h.start + 6) return;
     if (h.kind === "Meteor") { this.shake = Math.max(this.shake, 6); play("boom"); }
-    if (h.kind === "Lightning" || h.kind === "Laser") { this.shake = Math.max(this.shake, 4); play("zap"); }
+    if (h.kind === "Lightning" || h.kind === "Laser") { this.shake = Math.max(this.shake, 4); play(h.kind === "Laser" ? "laser" : "zap"); }
+    if (h.kind === "Floor") play("crack");
+    if (h.kind === "Gust") play("gust");
+    if (h.kind === "Flood") { play("flood"); play("alarm"); }
     if (this.me < 0 || (h.kind !== "Meteor" && h.kind !== "Lightning")) return;
     const a = this.at(tick)[this.me];
     if (!a.alive || a.safe || tick - this.actors[this.me].hitAt < 20) return;
@@ -481,9 +486,8 @@ export class GameView {
       this.big.classList.remove("pop"); void this.big.offsetWidth; this.big.classList.add("pop");
       if (count) play(count === "시작!" ? "go" : "beep");
     }
-    if (final && !this.wasFinal) this.lastBeat = 0;
-    this.wasFinal = final;
-    if (final && performance.now() - (this.lastBeat ?? 0) > 1000) { this.lastBeat = performance.now(); play("heart"); }
+    // 마지막 10초에는 배경음이 더 급해진다. 결과가 정해지면 멈춘다.
+    bgm(left <= 0 ? null : final ? "final" : "main");
 
     if (tick - this.boardTick > 6) { this.boardTick = tick; this.updateBoard(last, config, final); }
 

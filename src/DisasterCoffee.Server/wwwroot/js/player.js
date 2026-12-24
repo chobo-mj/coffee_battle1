@@ -2,6 +2,7 @@ import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
 import { face } from "./art.js";
+import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
@@ -13,7 +14,7 @@ const LABEL = {
 let me = null, lobby = null, inMatch = false, resultBox = null;
 
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }) });
-const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; };
+const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
 const banner = text => { $("banner").hidden = !text; $("banner").textContent = text ?? ""; };
 
 const net = new Net({
@@ -92,6 +93,7 @@ function renderLobby() {
 }
 
 $("ready").onclick = () => net.send({ type: "ready", ready: !lobby.slots.find(s => s.id === me)?.ready });
+$("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); };
 for (const b of $("mode").children) b.onclick = () => net.send({ type: "auto", on: b.dataset.auto === "true" });
 $("joinForm").onsubmit = e => {
   e.preventDefault();

@@ -1,6 +1,7 @@
 import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
+import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
@@ -17,7 +18,7 @@ let state = null, inMatch = false, resultBox = null, noticeTimer;
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }), extraTools: [abort] });
-const show = id => { for (const s of ["room", "game"]) $(s).hidden = s !== id; };
+const show = id => { for (const s of ["room", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
 function banner(text, ms) {
   clearTimeout(noticeTimer);
   $("banner").hidden = !text;
@@ -143,6 +144,8 @@ $("addForm").onsubmit = e => { e.preventDefault(); if ($("names").value.trim()) 
 $("lan").onclick = () => net.send(state.network.open ? { type: "closeLan" } : { type: "openLan", address: $("adapter").value });
 $("copyUrl").onclick = () => copy(state.network.url);
 $("copySpectator").onclick = () => copy(`${base()}/#${state.spectatorCode}`);
+$("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); };
+show("room");
 $("hostPlay").onchange = e => { const id = e.target.value; if (id) sessionStorage.setItem("hostPlay", id); else sessionStorage.removeItem("hostPlay"); net.send({ type: "play", id }); };
 $("start").onclick = () => net.send({ type: "start" });
 $("reset").onclick = () => setConfig(DEFAULTS);
