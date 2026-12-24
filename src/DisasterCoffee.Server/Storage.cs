@@ -5,7 +5,7 @@ namespace DisasterCoffee.Server;
 
 public sealed record Profile(string Id, string Name, bool Enabled);
 public sealed record Settings(int Version, MatchConfig Config, List<Profile> Roster);
-public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null);
+public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null, int? Score = null);
 public sealed record HistoryEntry(string RoundId, DateTime AtUtc, string Status, MatchConfig Config, string Commit, string Seed, List<HistoryRow> Rows);
 
 /// <summary>방장 PC의 로컬 파일 저장. 실패하면 메모리로만 동작하고 Warning에 이유를 남긴다.</summary>

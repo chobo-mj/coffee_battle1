@@ -2,6 +2,7 @@ import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
 import { showTiebreak } from "./tiebreak.js";
+import { showShape, SHAPE } from "./shape.js";
 import { face } from "./art.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
@@ -12,7 +13,7 @@ const LABEL = {
   collision: { None: "없음", Weak: "약함", Normal: "보통", Strong: "강함" },
   ai: { Novice: "초급", Normal: "보통", Expert: "고급" },
 };
-let me = null, lobby = null, inMatch = false, resultBox = null, tie = null;
+let me = null, lobby = null, inMatch = false, resultBox = null, tie = null, shape = null, actors = [];
 
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }) });
 const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
@@ -41,18 +42,22 @@ const net = new Net({
   start(m) {
     closeResult();
     inMatch = true;
-    view.start(m, me, lobby?.slots.find(s => s.id === me)?.auto);
+    actors = m.actors;
+    view.root.classList.toggle("noview", m.config.game === "Shape");
+    if (m.config.game === "Shape") { view.stop(); shape = showShape($("game"), m, { myId: me, auto: () => lobby.slots.find(s => s.id === me)?.auto, net, calm: view.calm, tools: [soundButton()] }); }
+    else view.start(m, me, lobby?.slots.find(s => s.id === me)?.auto);
     show("game");
     document.activeElement?.blur();
     release();
   },
+  drawn(m) { shape?.drawn(m.id); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
   tiebreak(m) {
     release();
     closeTie();
     view.stop();
-    tie = showTiebreak($("game"), m, { actors: view.info.actors, myId: me, auto: () => lobby.slots.find(s => s.id === me)?.auto, net });
+    tie = showTiebreak($("game"), m, { actors, myId: me, auto: () => lobby.slots.find(s => s.id === me)?.auto, net });
   },
   stopped(m) { tie?.stopped(m); },
   result(m) {
@@ -68,8 +73,14 @@ const net = new Net({
   },
 });
 
+function soundButton() {
+  const b = document.createElement("button");
+  b.textContent = soundLabel();
+  b.onclick = () => { toggleSound(); b.textContent = soundLabel(); };
+  return b;
+}
 function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
-function closeTie() { tie?.close(); tie = null; }
+function closeTie() { tie?.close(); shape?.close(); tie = shape = null; }
 
 function renderLobby() {
   if (!lobby) return;
@@ -92,9 +103,12 @@ function renderLobby() {
     for (const b of $("mode").children) b.ariaPressed = String(b.dataset.auto === String(mine.auto));
     $("readyHint").textContent = mine.auto ? "AI가 대신 뛰고 나는 구경해요." : "방장이 시작하면 바로 게임이 열려요.";
   }
-  const c = lobby.config;
-  $("rules").replaceChildren(...[["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
-    ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]].map(([k, v]) => {
+  const c = lobby.config, drawing = c.game === "Shape", onOff = v => v ? "켜짐" : "꺼짐";
+  $("howDisaster").hidden = drawing;
+  $("howShape").hidden = !drawing;
+  $("rules").replaceChildren(...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
+    : [["게임", "재난 커피"], ["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
+    ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]]).map(([k, v]) => {
     const li = document.createElement("li"), b = document.createElement("b");
     b.textContent = v; li.append(k, b);
     return li;
@@ -112,7 +126,7 @@ $("joinForm").onsubmit = e => {
 };
 setInterval(() => { $("net").textContent = net.rtt >= 0 ? `연결 좋음 ${net.rtt}ms` : "연결 확인 중"; }, 1000);
 
-const release = captureKeys(net, () => inMatch && !tie && me !== null);
+const release = captureKeys(net, () => inMatch && !tie && !shape && me !== null);
 
 // 개인 링크나 관전 링크(#코드), 또는 이전 접속 정보가 있으면 바로 들어간다.
 const code = location.hash.slice(1), token = sessionStorage.getItem("token");

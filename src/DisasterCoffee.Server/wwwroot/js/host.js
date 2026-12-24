@@ -2,19 +2,26 @@ import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
 import { showTiebreak } from "./tiebreak.js";
+import { showShape, SHAPE } from "./shape.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", collision: "Normal", ai: "Normal", luck: 60 };
+const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", collision: "Normal", ai: "Normal", luck: 60, shape: "Circle", hideLine: false, moveCanvas: false };
+const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
+// 마지막 값은 그 설정을 쓰는 게임. 없으면 모든 게임에 쓴다.
 const FIELDS = [
-  ["durationSeconds", "게임 시간", [[30, "30초"], [45, "45초"], [60, "60초"]]],
-  ["difficulty", "재난 난이도", [["Easy", "평화"], ["Normal", "보통"], ["Hard", "지옥"]]],
-  ["collision", "캐릭터 충돌", [["None", "없음"], ["Weak", "약함"], ["Normal", "보통"], ["Strong", "강함"]]],
+  ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"]]],
+  ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
+  ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
+  ["moveCanvas", "움직이는 종이", ON_OFF, "Shape"],
+  ["durationSeconds", "게임 시간", [[30, "30초"], [45, "45초"], [60, "60초"]], "Disaster"],
+  ["difficulty", "재난 난이도", [["Easy", "평화"], ["Normal", "보통"], ["Hard", "지옥"]], "Disaster"],
+  ["collision", "캐릭터 충돌", [["None", "없음"], ["Weak", "약함"], ["Normal", "보통"], ["Strong", "강함"]], "Disaster"],
   ["ai", "자동 플레이 실력", [["Novice", "초급"], ["Normal", "보통"], ["Expert", "고급"]]],
 ];
-let state = null, inMatch = false, resultBox = null, tie = null, noticeTimer;
+let state = null, inMatch = false, resultBox = null, tie = null, shape = null, actors = [], noticeTimer;
 
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
@@ -41,14 +48,24 @@ const net = new Net({
   },
   host(m) { state = m; if (inMatch && view.info) view.setMe(m.me); render(); },
   reply(m) { if (m.error) banner(m.error, 4000); },
-  start(m) { closeResult(); inMatch = true; view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto); show("game"); document.activeElement?.blur(); release(); },
+  start(m) { closeResult(); inMatch = true; actors = m.actors;
+    view.root.classList.toggle("noview", m.config.game === "Shape");
+    if (m.config.game === "Shape") {
+      const sound = el("button", "", soundLabel()), stop = el("button", "", "경기 중단");
+      sound.onclick = () => { toggleSound(); sound.textContent = soundLabel(); };
+      stop.onclick = () => abort.onclick();
+      view.stop();
+      shape = showShape($("game"), m, { myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net, calm: view.calm, tools: [sound, stop] });
+    } else view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto);
+    show("game"); document.activeElement?.blur(); release(); },
+  drawn(m) { shape?.drawn(m.id); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
   tiebreak(m) {
     release();
     closeTie();
     view.stop();
-    tie = showTiebreak($("game"), m, { actors: view.info.actors, myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net });
+    tie = showTiebreak($("game"), m, { actors, myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net });
   },
   stopped(m) { tie?.stopped(m); },
   result(m) {
@@ -63,7 +80,7 @@ const net = new Net({
   },
 });
 function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
-function closeTie() { tie?.close(); tie = null; }
+function closeTie() { tie?.close(); shape?.close(); tie = shape = null; }
 
 function setConfig(change) { net.send({ type: "config", config: change }); }
 
@@ -77,12 +94,15 @@ function buildSettings() {
   const row = el("div", "step"); row.append(less, out, more);
   stepper.append(el("span", "", "커피 담당 인원"), row);
   root.append(stepper);
-  const groups = FIELDS.map(([key, label, options]) => {
+  const groups = FIELDS.map(([key, label, options, game]) => {
     const f = el("div", "field"), seg = el("div", "seg");
     const buttons = options.map(([value, text]) => { const b = el("button", "", text); b.onclick = () => setConfig({ [key]: value }); seg.append(b); return [value, b]; });
     f.append(el("span", "", label), seg);
-    root.append(f);
-    return () => buttons.forEach(([v, b]) => { b.ariaPressed = String(state.config[key] === v); });
+    if (key === "game") root.prepend(f); else root.append(f);
+    return () => {
+      f.hidden = game && state.config.game !== game;
+      buttons.forEach(([v, b]) => { b.ariaPressed = String(state.config[key] === v); });
+    };
   });
   const f = el("div", "field"), label = el("span"), range = el("input");
   range.type = "range"; range.min = 0; range.max = 100; range.step = 10; range.ariaLabel = "운 요소";
@@ -94,6 +114,7 @@ function buildSettings() {
     less.disabled = state.config.penaltyCount <= 1;
     more.disabled = state.config.penaltyCount >= players - 1;
     groups.forEach(g => g());
+    f.hidden = state.config.game !== "Disaster";
     label.textContent = `재난 변동 폭(운 요소) ${state.config.luck}`;
     if (document.activeElement !== range) range.value = state.config.luck;
   };
@@ -143,7 +164,7 @@ function render() {
   $("history").replaceChildren(...(state.history.length ? state.history.map(h => {
     const li = el("li"), when = new Date(h.atUtc).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     li.append(`${when} `);
-    if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${r.damage}점)`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
+    if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${r.score == null ? r.damage : (r.score / 100).toFixed(2)}점)`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
     else li.append(el("span", "hint", h.status));
     return li;
   }) : [el("li", "hint", "아직 기록이 없어요.")]));
@@ -161,7 +182,7 @@ $("reset").onclick = () => setConfig(DEFAULTS);
 $("clearHistory").onclick = () => { if (confirm("이 PC에 저장된 기록을 모두 지울까요?")) net.send({ type: "clearHistory" }); };
 $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속이 끊겨요. 끌까요?")) net.send({ type: "shutdown" }); };
 
-const release = captureKeys(net, () => inMatch && !tie && !!state?.me);
+const release = captureKeys(net, () => inMatch && !tie && !shape && !!state?.me);
 
 const key = location.hash.slice(1) || sessionStorage.getItem("hostKey");
 if (key) { sessionStorage.setItem("hostKey", key); history.replaceState(null, "", "/host"); net.connect({ hostKey: key }); }

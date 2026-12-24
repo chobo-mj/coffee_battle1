@@ -305,4 +305,75 @@ public class CoreTests
             Assert.InRange(ai.Miss("x"), 0, 200);
         }
     }
+
+    static double DrawScore(Shape shape, Func<double, (double, double)> at, double turns = 1)
+    {
+        var g = new ShapeGame(new() { Game = GameKind.Shape, Shape = shape }, ["a", "b"], new byte[32]);
+        return g.Submit(0, [.. Enumerable.Range(0, 200).Select(i => at(Math.Tau * turns * i / 199))]) ? g.ScoreOf(0) / 100.0 : -1;
+    }
+    static (double, double) Oval(double a, double rx, double ry) => (500 + rx * Math.Cos(a), 500 + ry * Math.Sin(a));
+    /// <summary>tilt만큼 기울어진 직사각형 위의 점</summary>
+    static (double, double) Box(double a, double w, double h, double tilt)
+    {
+        var k = 1 / Math.Max(Math.Abs(Math.Cos(a)), Math.Abs(Math.Sin(a)));
+        double x = w * k * Math.Cos(a), y = h * k * Math.Sin(a);
+        return (500 + x * Math.Cos(tilt) - y * Math.Sin(tilt), 500 + x * Math.Sin(tilt) + y * Math.Cos(tilt));
+    }
+
+    [Fact]
+    public void Circle_score_rewards_round_closed_strokes()
+    {
+        double Score(Func<double, (double, double)> at, double turns = 1) => DrawScore(Shape.Circle, at, turns);
+        Assert.InRange(Score(a => Oval(a, 300, 300)), 99.5, 100);
+        Assert.InRange(Score(a => Oval(-a, 100, 100)), 99.5, 100);                        // 방향, 크기,
+        Assert.InRange(Score(a => Oval(a + .3 * Math.Sin(a), 200, 200)), 99, 100);        // 빠르기는 상관없다
+        double oval = Score(a => Oval(a, 300, 260)), square = Score(a => Box(a, 250, 250, 0)), flat = Score(a => Oval(a, 300, 150));
+        Assert.True(95 > oval && oval > square && square > flat, $"{oval} {square} {flat}");
+        Assert.InRange(Score(a => Oval(a, 300, 300), .75), 50, 75);
+        Assert.Equal(0, Score(a => Oval(a, 300, 300), 2));
+        Assert.Equal(0, Score(a => Oval(a, 60, 60)));                                     // 너무 작은 원
+        Assert.InRange(Score(a => (100 + a * 100, 500)), 0, 5);                           // 직선
+        Assert.Equal(-1, Score(a => (500 + a, 500)));                                     // 실수로 찍은 점
+    }
+
+    [Fact]
+    public void Square_score_rewards_equal_sides_and_right_angles()
+    {
+        double Score(Func<double, (double, double)> at) => DrawScore(Shape.Square, at);
+        foreach (var tilt in new[] { 0, .2, .7, 1.3 }) Assert.InRange(Score(a => Box(a, 250, 250, tilt)), 98.5, 100);   // 기울여도 정사각형이다
+        double box = Score(a => Box(a, 280, 240, .1)), circle = Score(a => Oval(a, 280, 280)), wide = Score(a => Box(a, 300, 150, 0));
+        double diamond = Score(a => { var (x, y) = Box(a, 250, 250, .785); return (x, 500 + (y - 500) * .7); });     // 각도가 틀어진 마름모
+        Assert.True(90 > box && box > circle && circle > wide && diamond < 75, $"{box} {circle} {wide} {diamond}");
+    }
+
+    [Fact]
+    public void Line_score_rewards_straight_long_strokes()
+    {
+        double Score(Func<double, (double, double)> at) => DrawScore(Shape.Line, t => at(t / Math.Tau));
+        Assert.InRange(Score(t => (200 + 600 * t, 300 + 400 * t)), 99.9, 100);             // 기울기는 상관없다
+        Assert.InRange(Score(t => (500, 900 - 800 * t)), 99.9, 100);
+        double slight = Score(t => (200 + 600 * t, 500 + 10 * Math.Sin(Math.PI * t))), bent = Score(t => (200 + 600 * t, 500 + 60 * Math.Sin(Math.PI * t)));
+        Assert.True(slight is > 80 and < 97 && bent < 50, $"{slight} {bent}");
+        Assert.Equal(0, Score(t => (400 + 200 * t, 500)));                                 // 너무 짧은 선
+        Assert.InRange(Score(t => (200 + 600 * Math.Sin(Math.PI * t), 500)), 0, 10);       // 갔다가 되돌아온 선
+    }
+
+    [Theory, InlineData(Shape.Circle), InlineData(Shape.Square), InlineData(Shape.Line)]
+    public void Shape_game_penalizes_the_lowest_and_ai_gets_better_with_level(Shape shape)
+    {
+        double Mean(AiLevel ai, bool hard = false) => Enumerable.Range(0, 40).SelectMany(n =>
+        {
+            var g = new ShapeGame(new() { Game = GameKind.Shape, Shape = shape, Ai = ai, HideLine = hard, MoveCanvas = hard }, [.. Enumerable.Range(0, 10).Select(i => $"p{i}")], [(byte)n]);
+            for (var i = 0; i < 10; i++) { Assert.False(g.AiStep(i, 3999)); Assert.True(g.AiStep(i, 9000)); }
+            Assert.True(g.AllDrawn);
+            var r = g.Ranking();
+            Assert.Same(r, g.Ranking());
+            Assert.Equal(1, r.Count(x => x.Penalty));
+            Assert.Equal(g.Ids.Select((_, i) => g.ScoreOf(i)).Min(), 10000 - r[0].Damage);
+            return g.Ids.Select((_, i) => g.ScoreOf(i) / 100.0);
+        }).Average();
+        double novice = Mean(AiLevel.Novice), normal = Mean(AiLevel.Normal), expert = Mean(AiLevel.Expert), hard = Mean(AiLevel.Normal, true);
+        Assert.True(novice < normal && normal < expert && hard < normal && normal is > 65 and < 92, $"{novice} {normal} {expert} {hard}");
+        Console.WriteLine($"AI 평균 {shape} {novice:0} {normal:0} {expert:0} 방해 {hard:0}");
+    }
 }

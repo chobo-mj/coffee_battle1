@@ -12,7 +12,7 @@
 [docs/실행방법.txt](docs/실행방법.txt)를 보세요. Windows용 ZIP은 GitHub Actions의 `Windows 빌드` 결과에서 받거나 직접 만들 수 있습니다.
 
 ```bash
-tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.3.0.zip
+tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.4.0.zip
 ```
 
 ## 개발
