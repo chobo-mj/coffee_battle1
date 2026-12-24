@@ -113,6 +113,34 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal("TOO_MANY_TRIES", Error(await (await Join(codes[0])).Wait("error")));
     }
 
+    [Fact] // 공용 주소로 들어와 이름과 직접/자동을 고른다. 방장도 한 자리를 맡아 뛴다.
+    public async Task Join_by_name_and_host_plays()
+    {
+        var (h, _, ids) = await Roster(2);
+        using var a = await Hello(new { type = "hello", v = 1, name = " unit01 ", auto = false });
+        Assert.Equal(ids[0], (await a.Wait("welcome"))!.Value.GetProperty("id").GetString());
+        using var b = await Hello(new { type = "hello", v = 1, name = "새사람", auto = true });
+        Assert.NotNull(await b.Wait("welcome"));
+        Assert.Equal("NAME_TAKEN", Error(await (await Hello(new { type = "hello", v = 1, name = "Unit01" })).Wait("error")));
+        Assert.Equal("BAD_NAME", Error(await (await Hello(new { type = "hello", v = 1, name = "  " })).Wait("error")));
+
+        await h.Send(new { type = "play", id = ids[0] });
+        Assert.Contains("이미", (await h.Wait("reply", m => m.TryGetProperty("error", out _)))!.Value.GetProperty("error").GetString());
+        await h.Send(new { type = "play", id = ids[1] });
+        await h.Wait("host", m => m.GetProperty("me").GetString() == ids[1]);
+        Assert.Equal("NAME_TAKEN", Error(await (await Hello(new { type = "hello", v = 1, name = "Unit02" })).Wait("error")));
+
+        await h.Send(new { type = "start" });
+        await h.Wait("snapshot");
+        await h.Wait("snapshot");
+        bool Ai(int i) => (h.Snapshot![4 + i * 9 + 4] & 2) != 0;
+        Assert.False(Ai(0));   // 준비를 누르지 않아도 직접 고른 사람은 직접 뛴다
+        Assert.False(Ai(1));   // 방장
+        Assert.True(Ai(2));    // 자동을 고른 사람
+        Assert.Equal("ROOM_LOCKED", Error(await (await Hello(new { type = "hello", v = 1, name = "지각생" })).Wait("error")));
+        await h.Send(new { type = "abort" });
+    }
+
     [Fact] // NET-02
     public async Task Players_cannot_use_host_powers_or_foreign_origin()
     {

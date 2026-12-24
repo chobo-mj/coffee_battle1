@@ -17,8 +17,9 @@ public sealed class Slot
     public bool Enabled { get; set; } = true;
     public string? Token { get; set; }
     public Client? Client { get; set; }
+    /// <summary>방장에게 보이는 신호일 뿐, 직접 플레이 여부에는 영향을 주지 않는다.</summary>
     public bool Ready { get; set; }
-    /// <summary>본인이 자동 플레이를 켰다. 끄기 전에는 키를 눌러도 돌아오지 않는다.</summary>
+    /// <summary>본인이 자동 플레이를 골랐다. 끄기 전에는 키를 눌러도 돌아오지 않는다.</summary>
     public bool Auto { get; set; }
     public long LastSeen { get; set; }
     public long LastMoved { get; set; }
@@ -57,6 +58,7 @@ public sealed class Room(Storage storage)
             if (NormalizeName(p.Name) is { } name) slots.Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled });
     }
 
+    static string NewId() => Guid.NewGuid().ToString("N")[..12];
     static string NewCode() => RandomNumberGenerator.GetString(CodeAlphabet, 6);
 
     /// <summary>표시 문자 1~20자, 제어 문자 금지. 잘못된 이름이면 null.</summary>
@@ -70,8 +72,8 @@ public sealed class Room(Storage storage)
 
     // ───────── 접속 ─────────
 
-    /// <summary>코드 또는 토큰으로 입장한다. 실패하면 오류 코드를 돌려준다.</summary>
-    public string? Join(Client client, string? code, string? token, string? hostKey)
+    /// <summary>이름, 개인 코드, 재접속 토큰 중 하나로 입장한다. 실패하면 오류 코드를 돌려준다.</summary>
+    public string? Join(Client client, string? code, string? token, string? hostKey, string? name = null, bool auto = false)
     {
         lock (gate)
         {
@@ -82,7 +84,7 @@ public sealed class Room(Storage storage)
                 watchers.Add(client);
                 client.Send(new { type = "welcome", role = "host" });
                 SendFullSync(client);
-                client.Send(HostState());
+                client.Send(HostState(client));
                 return null;
             }
             if (code != null && Same(code, SpectatorCode))
@@ -96,6 +98,20 @@ public sealed class Room(Storage storage)
             }
             Slot? slot;
             if (token != null) slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+            else if (name != null)
+            {
+                if (NormalizeName(name) is not { } n) return "BAD_NAME";
+                slot = slots.Find(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (slot?.Client != null) return "NAME_TAKEN";
+                // 경기 중에는 이름만으로 남의 캐릭터를 가져갈 수 없다. 본인은 토큰이나 개인 링크로 돌아온다.
+                if (Phase == Phase.Playing) return "ROOM_LOCKED";
+                if (slot == null)
+                {
+                    if (slots.Count >= 50) return "ROOM_FULL";
+                    slots.Add(slot = new() { Id = NewId(), Name = n, Code = NewCode() });
+                    Save();
+                }
+            }
             else
             {
                 slot = slots.Find(s => code != null && Same(code, s.Code));
@@ -106,7 +122,7 @@ public sealed class Room(Storage storage)
             slot.Client?.Close();   // 같은 토큰으로 다시 오면 새 연결만 살린다.
             if (token == null) slot.Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
             slot.Client = client;
-            slot.Auto = false;
+            if (token == null) slot.Auto = auto;
             slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
             client.Slot = slot;
             client.Send(new { type = "welcome", role = "player", id = slot.Id, name = slot.Name, token = slot.Token });
@@ -123,12 +139,44 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (watchers.Remove(client)) return;
-            if (client.Slot is not { } slot || slot.Client != client) return;
-            slot.Client = null;
-            slot.Ready = false;
-            SetController(slot, Controller.Ai);
+            var watching = watchers.Remove(client);
+            var playing = Release(client);
+            if (!watching || playing) Changed();
+        }
+    }
+
+    /// <summary>연결이 맡고 있던 자리를 비우고 AI에게 넘긴다.</summary>
+    bool Release(Client client)
+    {
+        if (client.Slot is not { } slot || slot.Client != client) return false;
+        client.Slot = null;
+        slot.Client = null;
+        slot.Ready = false;
+        SetController(slot, Controller.Ai);
+        return true;
+    }
+
+    /// <summary>방장이 방장 화면에서 직접 뛸 캐릭터를 고른다. id가 없으면 그만둔다.</summary>
+    public string? HostPlay(Client client, string? id)
+    {
+        lock (gate)
+        {
+            if (id != null && client.Slot?.Id == id) return null;
+            var slot = id == null ? null : slots.Find(s => s.Id == id && s.Enabled);
+            if (id != null && slot == null) return "명단에 없는 참가자예요.";
+            if (slot?.Client != null) return "이미 다른 사람이 접속한 이름이에요.";
+            Release(client);
+            if (slot != null)
+            {
+                slot.Client = client;
+                slot.Token = null;
+                slot.Auto = false;
+                slot.Ready = true;
+                slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
+                client.Slot = slot;
+            }
             Changed();
+            return null;
         }
     }
 
@@ -170,6 +218,7 @@ public sealed class Room(Storage storage)
             s.Auto = auto;
             s.LastSeen = s.LastMoved = Stopwatch.GetTimestamp();
             SetController(s, auto ? Controller.Ai : Controller.Human);
+            Changed();
         }
     }
 
@@ -193,7 +242,7 @@ public sealed class Room(Storage storage)
                 if (NormalizeName(line) is not { } name) errors.Add("이름은 1~20자여야 해요.");
                 else if (Taken(name, null)) errors.Add($"'{name}'은 이미 있어요.");
                 else if (slots.Count >= 50) { errors.Add("최대 50명까지예요."); break; }
-                else slots.Add(new() { Id = Guid.NewGuid().ToString("N")[..12], Name = name, Code = NewCode() });
+                else slots.Add(new() { Id = NewId(), Name = name, Code = NewCode() });
             }
             RosterChanged();
             return errors.Count == 0 ? null : string.Join(" ", errors.Distinct().Take(3));
@@ -222,8 +271,11 @@ public sealed class Room(Storage storage)
             {
                 slot.Token = null;
                 slot.Ready = false;
-                slot.Client?.Close();
-                slot.Client = null;
+                if (slot.Client is { } c)
+                {
+                    Release(c);
+                    if (c.Role != Role.Host) c.Send(new { type = "error", code = "REMOVED" });
+                }
             }
             RosterChanged();
             return null;
@@ -266,10 +318,9 @@ public sealed class Room(Storage storage)
             var now = Stopwatch.GetTimestamp();
             for (var i = 0; i < playing.Length; i++)
             {
-                playing[i].Auto = false;
                 playing[i].LastSeen = now;
                 playing[i].LastMoved = now + Stopwatch.Frequency * 3;
-                if (playing[i] is { Client: not null, Ready: true }) world.SetController(i, Controller.Human);
+                if (playing[i] is { Client: not null, Auto: false }) world.SetController(i, Controller.Human);
             }
             match = new(roundId, world, playing, seed, MatchConfig.Commit(roundId, config.Hash(ids), seed), config, now);
             Phase = Phase.Playing;
@@ -424,7 +475,7 @@ public sealed class Room(Storage storage)
 
     // ───────── 알림 ─────────
 
-    IEnumerable<Client> Everyone() => slots.Where(s => s.Client != null).Select(s => s.Client!).Concat(watchers);
+    IEnumerable<Client> Everyone() => slots.Where(s => s.Client != null).Select(s => s.Client!).Union(watchers);
 
     void Broadcast(object message)
     {
@@ -460,15 +511,16 @@ public sealed class Room(Storage storage)
         type = "lobby",
         phase = Phase,
         config,
-        slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, connected = s.Client != null, s.Ready }),
+        slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, connected = s.Client != null, s.Ready, s.Auto }),
     };
 
-    object HostState() => new
+    object HostState(Client host) => new
     {
         type = "host",
+        me = host.Slot?.Id,
         phase = Phase,
         config,
-        slots = slots.Select(s => new { s.Id, s.Name, s.Code, s.Enabled, connected = s.Client != null, s.Ready, rtt = s.Client?.Rtt ?? -1 }),
+        slots = slots.Select(s => new { s.Id, s.Name, s.Code, s.Enabled, connected = s.Client != null, s.Ready, s.Auto, rtt = s.Client?.Rtt ?? -1 }),
         spectatorCode = SpectatorCode,
         spectators = watchers.Count(w => w.Role == Role.Spectator),
         network = NetworkInfo(),
@@ -481,9 +533,8 @@ public sealed class Room(Storage storage)
         lock (gate)
         {
             Broadcast(LobbyState());
-            object? host = null;
             foreach (var w in watchers)
-                if (w.Role == Role.Host) w.Send(host ??= HostState());
+                if (w.Role == Role.Host) w.Send(HostState(w));
         }
     }
 }

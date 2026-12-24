@@ -10,14 +10,21 @@ export const ready = (async () => {
     load("/assets/atlas.webp"), load("/assets/coffee.webp"),
     fetch("/assets/atlas.json").then(r => r.json()),
   ]);
-  Object.assign(art, { atlas, coffee, map });
+  // 맞는 순간 번쩍이는 데 쓰는 흰 실루엣
+  const white = document.createElement("canvas");
+  white.width = atlas.width; white.height = atlas.height;
+  const g = white.getContext("2d");
+  g.drawImage(atlas, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = "#fff"; g.fillRect(0, 0, white.width, white.height);
+  Object.assign(art, { atlas, white, coffee, map });
 })();
 
 /** 중심 (x, y)에 너비 w로 그린다. h를 주면 비율을 무시한다. */
-export function draw(g, name, x, y, w, h) {
+export function draw(g, name, x, y, w, h, sheet = art.atlas) {
   const [sx, sy, sw, sh] = art.map[name];
   h ??= w * sh / sw;
-  g.drawImage(art.atlas, sx, sy, sw, sh, x - w / 2, y - h / 2, w, h);
+  g.drawImage(sheet, sx, sy, sw, sh, x - w / 2, y - h / 2, w, h);
 }
 
 export const skinOf = i => SKINS[i % SKINS.length];

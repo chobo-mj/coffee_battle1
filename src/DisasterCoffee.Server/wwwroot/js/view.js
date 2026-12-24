@@ -16,6 +16,7 @@ export class GameView {
     this.canvas = el("canvas", "stage");
     this.g = this.canvas.getContext("2d", { alpha: false });
     this.edge = el("div", "edge");
+    this.hurt = el("div", "hurt");
     this.top = el("div", "hud top");
     this.time = el("div", "time");
     this.stageName = el("div", "stageName");
@@ -31,7 +32,11 @@ export class GameView {
     this.meterFill = el("i");
     this.meter.append(this.meterFill);
     this.state = el("div", "state");
-    this.mine.append(this.myName, this.hearts, this.score, el("div", "stageName", "대시 (Space)"), this.meter, this.state);
+    this.riskText = el("div", "stageName");
+    const risk = el("div", "meter risk");
+    this.riskFill = el("i");
+    risk.append(this.riskFill);
+    this.mine.append(this.myName, this.hearts, this.score, this.riskText, risk, el("div", "stageName", "대시 (Space)"), this.meter, this.state);
     this.board = el("div", "hud board");
     this.boardList = el("ol");
     this.board.append(el("h4", "", "커피 위험 순위"), this.boardList);
@@ -49,7 +54,7 @@ export class GameView {
       this.tools.append(this.autoButton);
     }
     this.tools.append(...extraTools);
-    root.append(this.canvas, this.edge, this.top, this.mine, this.board, this.alert, this.big, this.tools);
+    root.append(this.canvas, this.edge, this.hurt, this.top, this.mine, this.board, this.alert, this.big, this.tools);
     this.calm = (localStorage.getItem("calm") ?? (matchMedia("(prefers-reduced-motion: reduce)").matches ? "on" : "off")) === "on";
     this.labels();
     addEventListener("resize", () => this.resize());
@@ -63,15 +68,19 @@ export class GameView {
     if (this.autoButton) this.autoButton.textContent = this.auto ? "직접 플레이" : "자동 플레이";
   }
 
-  start(info, myId) {
-    this.info = info;
-    this.me = info.actors.findIndex(a => a.id === myId);
+  setMe(id) {
+    this.me = this.info.actors.findIndex(a => a.id === id);
     this.mine.hidden = this.me < 0;
     if (this.autoButton) this.autoButton.hidden = this.me < 0;
-    if (this.me >= 0) setText(this.myName, info.actors[this.me].name);
-    this.snaps = []; this.hazards = []; this.effects = []; this.texts = []; this.known = new Set();
-    this.actors = info.actors.map(() => ({ hitAt: -99, trail: [] }));
-    this.offset = null; this.shake = 0; this.lastBoard = ""; this.auto = false; this.count = null;
+    if (this.me >= 0) setText(this.myName, this.info.actors[this.me].name);
+  }
+
+  start(info, myId, auto = false) {
+    this.info = info;
+    this.setMe(myId);
+    this.snaps = []; this.hazards = []; this.hits = []; this.bits = []; this.texts = []; this.known = new Set();
+    this.actors = info.actors.map(() => ({ hitAt: -99, kick: 1, trail: [] }));
+    this.offset = null; this.shake = 0; this.lastBoard = ""; this.auto = !!auto; this.freeze = 0; this.lag = 0; this.cut = Infinity; this.count = null;
     this.boardTick = -99;
     this.alert.hidden = true; this.big.textContent = "";
     this.labels();
@@ -103,15 +112,29 @@ export class GameView {
     if (prev && tick <= prev.tick) return;
     this.snaps.push({ tick, actors });
     if (this.snaps.length > 12) this.snaps.shift();
-    if (prev) actors.forEach((a, i) => { if (a.damage > prev.actors[i].damage) this.onHit(i, a, a.damage - prev.actors[i].damage, tick); });
+    if (prev) actors.forEach((a, i) => { if (a.damage > prev.actors[i].damage) this.hits.push({ i, a, amount: a.damage - prev.actors[i].damage, tick }); });
   }
 
-  onHit(i, a, amount, tick) {
-    this.actors[i].hitAt = tick;
-    const mine = i === this.me;
-    if (mine || this.me < 0 || this.info.actors.length <= 12)
-      this.texts.push({ x: a.x, y: a.y - 40, text: `+${amount}`, color: mine ? "#ff5a3c" : "#fff", size: mine ? 34 : 20, born: tick });
-    if (mine) { this.shake = 14; play("hit"); this.flash = tick; }
+  onHit({ i, a, amount, tick }) {
+    const s = this.actors[i], mine = i === this.me, ko = !a.alive, near = mine || this.me < 0 || this.info.actors.length <= 12;
+    s.hitAt = tick;
+    this.boardTick = -99;   // 순위판도 바로 갱신
+    // 운석에 맞았으면 중심 반대쪽으로, 아니면 아무 쪽으로나 튕긴다.
+    const rock = this.hazards.find(h => h.kind === "Meteor" && tick >= h.start - 2 && tick < h.end + 4 && Math.hypot(h.x - a.x, h.y - a.y) < h.r + 30);
+    s.kick = (rock ? a.x >= rock.x : Math.random() < .5) ? 1 : -1;
+    const y = a.y - 18;
+    this.bits.push({ name: "pow", x: a.x, y, size: mine ? (ko ? 210 : 160) : near ? 105 : 70, born: tick, life: mine ? 11 : 8, turn: Math.random() * 6 });
+    const count = this.calm ? 0 : mine ? (ko ? 18 : 11) : near ? 4 : 0;
+    for (let n = 0; n < count; n++) {
+      const dir = Math.random() * 6.3, v = 5 + Math.random() * 5;
+      this.bits.push({ name: n % 3 ? "star" : "bean", x: a.x, y, vx: Math.cos(dir) * v + s.kick * 2, vy: Math.sin(dir) * v - 4, size: 11 + Math.random() * 11, born: tick, life: 16 + Math.random() * 10, turn: dir, spin: .3 });
+    }
+    if (near) this.texts.push({ x: a.x, y: a.y - 62, text: mine ? (ko ? `쓰러짐! +${amount}` : `벌점 +${amount}`) : `+${amount}`, color: mine ? "#ff5a3c" : "#fff", size: mine ? 36 : 20, born: tick });
+    if (!mine) { if (near) play("smack"); return; }
+    this.shake = this.calm ? 0 : ko ? 34 : 24;
+    if (!this.calm) this.freeze = performance.now() + (ko ? 150 : 90);
+    play(ko ? "ko" : "hit");
+    for (const n of [this.hurt, this.mine]) { n.classList.remove("on"); void n.offsetWidth; n.classList.add("on"); }
   }
 
   resize() {
@@ -129,7 +152,13 @@ export class GameView {
     if (!this.snaps.length) return;
     const now = performance.now(), last = this.snaps.at(-1);
     // 새 스냅샷이 끊기면 100ms(3틱)까지만 앞서 그리고 멈춘다.
-    const tick = clamp((now - this.offset) / STEP - DELAY, 0, last.tick + 3);
+    const live = clamp((now - this.offset) / STEP - DELAY, 0, last.tick + 3);
+    // 맞는 순간 화면을 잠깐 붙잡았다가(히트스톱) 빠르게 따라잡는다. 서버 시간과 조작에는 영향이 없다.
+    if (now < this.freeze) this.lag = Math.max(0, live - this.held);
+    else this.lag = this.lag > .05 ? this.lag * .8 : 0;
+    const tick = this.held = live - this.lag;
+    for (const h of this.hits) if (h.tick <= tick) this.onHit(h);
+    this.hits = this.hits.filter(h => h.tick > tick);
     const { g, canvas, info } = this;
     // 위쪽 시계와 양옆 정보판이 경기장을 가리지 않게 자리를 비워 둔다.
     const dpr = canvas.width / innerWidth, top = 60 * dpr, side = 158 * dpr, bottom = 6 * dpr;
@@ -159,8 +188,10 @@ export class GameView {
     for (const h of this.hazards) if (h.kind === "Floor") this.drawFloor(h, tick);
     for (const h of this.hazards) if (h.kind === "Flood") this.drawFlood(h, tick);
     for (const h of this.hazards) this.drawWarning(h, tick);
+    this.drawBits(tick, true);
     this.drawActors(tick);
     for (const h of this.hazards) this.drawActive(h, tick);
+    this.drawBits(tick, false);
     this.drawTexts(tick);
     g.restore();
     this.updateHud(tick, last);
@@ -209,7 +240,7 @@ export class GameView {
       g.closePath();
     };
     g.beginPath(); g.rect(-20, -20, h.mapW + 40, h.mapH + 40); edge();
-    this.pattern.setTransform(new DOMMatrix().translate(Math.sin(t * .3) * 14, t * 5).scale(.6));
+    this.pattern.setTransform(new DOMMatrix().translate(Math.sin(t * .3) * 14, t * 5).scale(.9));
     g.fillStyle = this.pattern;
     g.fill("evenodd");
     g.beginPath(); edge();
@@ -336,23 +367,33 @@ export class GameView {
       if (i === this.me) { g.lineWidth = 2; g.strokeStyle = "#f2644b"; g.beginPath(); g.ellipse(a.x, a.y + 10, 20, 9.5, 0, 0, 7); g.stroke(); }
       if (a.dash && !this.calm) s.trail.push({ x: a.x, y: a.y, t: tick });
       s.trail = s.trail.filter(p => tick - p.t < 7);
+      // 맞으면 하얗게 번쩍이고, 납작해졌다가 옆으로 튕겨 오른다.
+      const since = Math.max(0, tick - s.hitAt), power = this.calm ? .4 : 1;
+      const white = since < 5 ? (this.calm ? .35 : .95) * (1 - since / 5) : 0;
+      const squash = since < 10 ? .38 * power * Math.cos(since * .9) * (1 - since / 10) : 0;
+      const jump = since < 12 ? Math.sin(since / 12 * Math.PI) * 22 * power : 0;
+      const push = since < 12 ? Math.sin(since / 12 * Math.PI) * 12 * s.kick * power : 0;
       const put = (x, y, alpha) => {
         g.globalAlpha = alpha;
         g.save();
-        g.translate(x, y + 13 - bob); g.scale(flip * (a.dash ? 1.12 : 1), breathe * (a.dash ? .92 : 1));
+        g.translate(x, y + 13 - bob - jump);
+        if (since < 14) g.rotate(s.kick * .35 * (1 - since / 14));
+        g.scale(flip * (a.dash ? 1.12 : 1) * (1 + squash), breathe * (a.dash ? .92 : 1) * (1 - squash));
         draw(g, `${skin}_${pose}`, 0, -height / 2, height);
+        if (white > 0) { g.globalAlpha = white; draw(g, `${skin}_${pose}`, 0, -height / 2, height, undefined, art.white); }
         g.restore();
       };
       for (const p of s.trail) put(p.x, p.y, .25 * (1 - (tick - p.t) / 7));
-      put(a.x, a.y, a.phase ? .5 : a.safe && a.alive && !stunned ? .55 + .4 * Math.sin(tick * .9) ** 2 : 1);
+      put(a.x + push, a.y, a.phase ? .5 : a.safe && a.alive && !stunned ? .55 + .4 * Math.sin(tick * .9) ** 2 : 1);
       g.globalAlpha = 1;
     }
     // 이름은 캐릭터 위에 겹쳐도 읽히도록 마지막에 그린다.
     g.textAlign = "center"; g.lineJoin = "round";
     for (const i of order) {
       const a = list[i], mine = i === this.me;
+      this.drawGauge(a, i, tick, mine, crowd);
       if (!mine && crowd && me && Math.hypot(a.x - me.x, a.y - me.y) > 130) continue;
-      const y = a.y - 50, name = this.info.actors[i].name;
+      const y = a.y - 59, name = this.info.actors[i].name;
       g.font = `${mine ? 17 : 13}px Jua, "Malgun Gothic", sans-serif`;
       g.lineWidth = 4; g.strokeStyle = "rgba(74,44,32,.9)"; g.fillStyle = mine ? "#ffe14d" : "#fff";
       g.strokeText(name, a.x, y); g.fillText(name, a.x, y);
@@ -374,7 +415,51 @@ export class GameView {
       g.globalAlpha = 1 - k * k;
       g.font = `${t.size}px Jua, "Malgun Gothic", sans-serif`;
       g.lineWidth = 6; g.strokeStyle = "#4a2c20"; g.fillStyle = t.color;
-      g.strokeText(t.text, t.x, t.y - k * 30); g.fillText(t.text, t.x, t.y - k * 30);
+      const half = g.measureText(t.text).width / 2 + 4, x = clamp(t.x, half, this.info.w - half), y = Math.max(t.size, t.y - k * 30);
+      g.strokeText(t.text, x, y); g.fillText(t.text, x, y);
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** 머리 위 체력 3칸과 벌점. 지금 커피 담당 순위인 사람은 커피잔이 뜬다. */
+  drawGauge(a, i, tick, mine, crowd) {
+    const g = this.g, w = mine ? 46 : crowd ? 30 : 38, h = mine ? 8 : 6, x = a.x - w / 2, y = a.y - 55;
+    const danger = a.damage > 0 && a.damage >= this.cut, since = tick - this.actors[i].hitAt;
+    g.fillStyle = "#4a2c20";
+    g.beginPath(); g.roundRect(x - 2, y - 2, w + 4, h + 4, 4); g.fill();
+    const cell = (w - 2) / 3;
+    for (let n = 0; n < 3; n++) {
+      // 방금 잃은 칸은 하얗게 남았다가 사라진다.
+      const lost = n >= a.hp, fresh = n === a.hp && since >= 0 && since < 12;
+      g.fillStyle = fresh ? "#fff" : lost ? "#7a5a4c" : a.hp === 1 ? "#ff5a3c" : a.hp === 2 ? "#ffc53d" : "#5fd08a";
+      g.fillRect(x + n * (cell + 1), y, cell, h);
+    }
+    if (a.damage > 0) {
+      const r = mine ? 11 : 9, bx = x + w + r, by = y + h / 2;
+      g.fillStyle = danger ? "#e2472f" : "#4a2c20"; g.strokeStyle = "#fff"; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(bx, by, r, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = "#fff"; g.textAlign = "center";
+      g.font = `${mine ? 14 : 12}px Jua, "Malgun Gothic", sans-serif`;
+      g.fillText(a.damage, bx, by + (mine ? 5 : 4));
+    }
+    if (danger) draw(g, "cup", x - 12, y + 1 + (this.calm ? 0 : Math.sin(tick * .2 + i) * 2), mine ? 26 : 22);
+  }
+
+  /** 맞은 자리의 충격 그림(캐릭터 뒤)과 튀는 별·원두(캐릭터 앞) */
+  drawBits(tick, behind) {
+    const g = this.g;
+    this.bits = this.bits.filter(b => tick - b.born < b.life);
+    for (const b of this.bits) {
+      if ((b.name === "pow") !== behind) continue;
+      const t = tick - b.born, k = t / b.life;
+      g.globalAlpha = 1 - k ** 3;
+      g.save();
+      const go = t + 4;   // 멈칫하는 동안에도 캐릭터를 가리지 않게 조금 퍼진 곳에서 시작한다
+      g.translate(b.x + (b.vx ?? 0) * go, b.y + (b.vy ?? 0) * go + (b.vy ? .32 * t * t : 0));
+      g.rotate(b.turn + (b.spin ?? 0) * t);
+      const grow = b.name === "pow" ? .75 + .4 * Math.min(1, t / 3) : 1;
+      draw(g, b.name, 0, 0, b.size * grow);
+      g.restore();
     }
     g.globalAlpha = 1;
   }
@@ -404,26 +489,34 @@ export class GameView {
 
     if (this.me < 0) return;
     const a = last.actors[this.me];
+    // 커피 위험도: 담당이 되는 벌점에 얼마나 가까운가
+    const risk = a.damage === 0 ? 0 : clamp(a.damage / Math.max(1, this.cut), 0, 1);
+    this.riskFill.style.transform = `scaleX(${risk})`;
+    this.riskFill.classList.toggle("full", risk === 1);
+    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? "아직 모두 0점" : `커피 담당까지 ${this.cut - a.damage}점`);
     if (this.hp !== a.hp) { this.hp = a.hp; [...this.hearts.children].forEach((c, i) => c.classList.toggle("lost", i >= a.hp)); }
     setText(this.scoreValue, a.damage);
     this.meterFill.style.transform = `scaleX(${1 - a.cool / 75})`;
     this.meter.classList.toggle("full", a.cool === 0);
-    setText(this.state, !a.alive ? `쓰러졌어요! ${(a.respawn / HZ).toFixed(1)}초 뒤 부활` : a.ai ? (this.auto ? "자동 플레이 중" : "자동 플레이 중: 움직이면 복귀") : a.phase ? "길막 탈출: 통과 중" : a.safe ? "잠깐 무적" : "");
+    setText(this.state, !a.alive ? `${(a.respawn / HZ).toFixed(1)}초 뒤 부활` : a.ai ? (this.auto ? "자동 플레이 중" : "자동 플레이 중: 움직이면 복귀") : a.phase ? "길막 탈출: 통과 중" : a.safe ? "잠깐 무적" : "");
   }
 
   updateBoard(last, config, final) {
     const rows = last.actors.map((a, i) => ({ i, damage: a.damage })).sort((a, b) => b.damage - a.damage || a.i - b.i);
     rows.forEach(r => { r.rank = rows.findIndex(x => x.damage === r.damage) + 1; });
-    const k = config.penaltyCount, cut = rows[k - 1].damage;
+    const k = config.penaltyCount, cut = rows[k - 1].damage, max = Math.max(1, rows[0].damage);
+    this.cut = cut;
     const mine = rows.find(r => r.i === this.me);
     const shown = this.me < 0 ? rows.slice(0, Math.max(12, k + 2)) : rows.slice(0, Math.min(12, k + 2));
     if (mine && !shown.includes(mine)) shown.push(null, mine);
-    const key = shown.map(r => r ? `${r.i}:${r.damage}:${r.rank}` : "-").join();
+    const key = shown.map(r => r ? `${r.i}:${r.damage}:${r.rank}:${max}` : "-").join();
     if (key !== this.lastBoard) {
       this.lastBoard = key;
       this.boardList.replaceChildren(...shown.map(r => {
         if (!r) return el("li", "gap", "⋯");
         const li = el("li", (r.damage >= cut && r.damage > 0 ? "danger " : "") + (r.i === this.me ? "self" : ""));
+        // 1등 벌점 대비 막대
+        li.style.backgroundSize = `${r.damage / max * 100}% 100%`;
         li.append(el("b", "", r.rank), el("span", "", this.info.actors[r.i].name), el("b", "", r.damage));
         return li;
       }));

@@ -36,12 +36,12 @@
 
 ## 성능·부하(초기 목표, CPU/램/OS/브라우저 버전 함께 기록)
 - Headless runner: 2,10,30,50 actors, 100경기 반복, 시드 재현. Warm-up 10판 제외. 전체 실행 시간, P50/P95/P99 server tick processing, missed ticks, allocation, peak memory, 누적 CPU.
-- LoadRunner: 실제 WS 50 참가자 + 5 관전자, 30/45/60초 각 10판; 20Hz snapshot, input 최대 30Hz, 연결 교체 분당 10회, slow receiver 1명. 동일 PC 지표와 2대 이상 LAN(최대 인원은 synthetic+사람 구분) 지표 분리. RTT 0/30/80/150ms 및 1%/3% 손실 근사, WS stall 시험. 실제 회사 네트워크 지연은 별도 측정.
+- LoadRunner: 실제 WS 50 참가자 + 5 관전자, 30/45/60초 각 10판; 30Hz snapshot, input 최대 30Hz, 연결 교체 분당 10회, slow receiver 1명. 동일 PC 지표와 2대 이상 LAN(최대 인원은 synthetic+사람 구분) 지표 분리. RTT 0/30/80/150ms 및 1%/3% 손실 근사, WS stall 시험. 실제 회사 네트워크 지연은 별도 측정.
 - 초기 게이트: 50명 정상 LAN 기준 tick processing P95≤10ms/P99≤25ms, snapshot 간격 P95≤100ms, RTT P95≤100ms(호스트 연결 상태 양호), 렌더 FPS median≥55 / 1% low≥30, 서버 프로세스 peak working set 목표≤350MB, GC stall/queue 급증 없음.
 - 30분 반복(최소 30판) 메모리 추세 확인: warm-up 이후 idle working set 지속 증가≤50MB 목표, handles/sockets 증가 지속 없음. 총 snapshot 평균 크기와 송신 Mbps 측정; 50명에서 50Mbps 이하 초기 목표. 불필요 정적 자산/압축 과다 CPU 사용 금지.
 - 결과 확정 서버 monotonic elapsed≤D, 정상 연결 UI 수신≤D+250ms 목표. 서버 내부 결과는 D-2초에 고정; 장애 네트워크에서 제때 표시 못할 수 있으며 재접속 복구. 정상 운영 중 결과 중복 0; OS sleep/심각 stall은 무효 처리.
 
 ## 명령 및 기록 템플릿
-M1 이후 목표 명령: dotnet restore --locked-mode, dotnet build -c Release --no-restore, dotnet test -c Release --no-build. headless/load CLI는 구현 후 실제 옵션을 명시. 오프라인 복원은 DEPLOYMENT의 local source 경로 사용. 테스트 결과에 git sha, config hash, seed/runner 버전, OS 사양, 실행 명령, pass/fail/skip, 측정 결과와 사유 기록.
+실제 명령: `dotnet test -c Release`, `dotnet run -c Release --project tools/Runner -- sim 60`, `... -- load "<방장 주소>" 50 30 1`. 테스트 결과에 git sha, config hash, seed/runner 버전, OS 사양, 실행 명령, pass/fail/skip, 측정 결과와 사유 기록.
 ## 릴리스 게이트
 M0 승인 네트워크/패키징, RULE/NET/PHY/DIS/AI 기능 자동 테스트 100% 통과, UI 및 DEP 실제 Windows 확인, 50명 부하 목표 검증, AI 공정성 표본/한계 명시, 비밀/실명 유출 검사, 오프라인 패키지 검증. 치명/높음 버그(결과 조작·중복·충돌 피해·회피 불능·데이터 손실) 0. 구체적인 회사 정책 승인 없이는 배포하지 않는다. 실제 Windows 사내 환경 시험 전에는 사내 정상 작동 보장하지 않는다.

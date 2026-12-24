@@ -65,7 +65,7 @@ for s in SKINS:
         cell.paste(im, ((CELL - im.width) // 2, CELL - 1 - im.height))   # 발 위치를 맞춘다
         frames[f"{s}_{pose}"] = cell
 
-for name, box in dict(meteor=150, boom2=190, target=128, wind=120, cup=150, heart=48, bean=40, robot=36).items():
+for name, box in dict(meteor=150, boom2=190, pow=150, star=36, target=128, wind=120, cup=150, heart=48, bean=40, robot=36).items():
     frames[name] = tight(key(name), box)
 bolt = key("bolt")
 frames["bolt"] = small(bolt.crop((bolt.getchannel("A").getbbox()[0], 0, bolt.getchannel("A").getbbox()[2], bolt.height)), (60, 200))
@@ -73,6 +73,8 @@ for name in ("hot2", "crack", "tile1", "tile2"):
     im = Image.open(f"{src}/{name}.png").convert("RGBA")
     d = im.width // 64   # 가장자리 여백을 잘라 타일이 빈틈없이 맞물리게 한다
     frames[name] = im.crop((d, d, im.width - d, im.height - d)).resize((120, 120), Image.LANCZOS)
+# 체스판 대비를 낮춰 예고 표시가 잘 보이게 한다.
+frames["tile2"] = Image.blend(frames["tile1"], frames["tile2"], .55)
 # 검은 배경의 빛은 밝기를 투명도로 바꾼다.
 b = np.asarray(Image.open(f"{src}/beam.png").convert("RGB")).astype(np.float32)
 row = b[:, :b.shape[1] // 8].mean(1, keepdims=True).repeat(120, 1)
@@ -99,6 +101,7 @@ json.dump(m, open(f"{out}/atlas.json", "w"), separators=(",", ":"))
 Image.open(f"{src}/hero.png").convert("RGB").save(f"{out}/hero.webp", quality=74, method=6)
 # 이음매가 보이지 않도록 네 귀퉁이를 섞어 반복 가능한 무늬로 만든다.
 c = np.asarray(Image.open(f"{src}/coffee2.png").convert("RGB").resize((320, 320), Image.LANCZOS)).astype(np.float32)
+c = (c.mean((0, 1)) + (c - c.mean((0, 1))) * .3) * .82   # 캐릭터보다 눈에 띄지 않게
 n, f = 256, 64
 t = np.linspace(0, 1, f)[None, :, None]
 c = np.concatenate([c[:, n:n + f] * (1 - t) + c[:, :f] * t, c[:, f:n]], 1)

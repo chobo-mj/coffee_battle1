@@ -13,11 +13,15 @@
   <form class="card" id="joinForm">
     <h1>재난 커피</h1>
     <p class="lead">재난을 피해 살아남으세요.<br>가장 많이 맞은 사람이 오늘의 커피 담당!</p>
-    <label for="code">참가 코드</label>
-    <input id="code" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6자리 코드">
+    <label for="name">이름</label>
+    <input id="name" maxlength="20" autocomplete="off" spellcheck="false" placeholder="이름을 넣어 주세요">
+    <fieldset class="modes">
+      <legend>어떻게 할까요?</legend>
+      <label><input type="radio" name="mode" value="play" checked><span>직접 플레이</span></label>
+      <label><input type="radio" name="mode" value="auto"><span>자동 플레이</span></label>
+    </fieldset>
     <p id="joinError" class="error" role="alert"></p>
     <button class="big">들어가기</button>
-    <p class="hint">코드는 방장에게 받으세요. 관전 코드도 여기에 넣어요.</p>
   </form>
 </main>
 <main id="lobby" class="screen" hidden>
@@ -39,6 +43,7 @@
       <section class="card me">
         <span id="myFace" class="face"></span>
         <strong id="myName"></strong>
+        <div class="seg" id="mode"><button data-auto="false">직접 플레이</button><button data-auto="true">자동 플레이</button></div>
         <button id="ready" class="big">준비하기</button>
         <p id="readyHint" class="hint"></p>
       </section>

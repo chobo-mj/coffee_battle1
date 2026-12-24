@@ -1,10 +1,15 @@
 // 웹소켓 연결. 끊기면 0.25~2초 간격으로 다시 붙고, 붙을 때마다 서버가 전체 상태를 새로 보낸다.
 const ERRORS = {
-  INVALID_CODE: "코드가 맞지 않아요. 다시 확인해 주세요.",
-  SLOT_TAKEN: "이미 다른 화면에서 쓰고 있는 코드예요.",
+  INVALID_CODE: "링크가 맞지 않아요. 아래에 이름을 넣고 들어와 주세요.",
+  SLOT_TAKEN: "이미 다른 화면에서 쓰고 있는 링크예요.",
   NOT_PLAYING: "이번 판 명단에 들어 있지 않아요. 방장에게 말해 주세요.",
   SPECTATORS_FULL: "관전 자리가 꽉 찼어요.",
-  EXPIRED: "접속이 만료됐어요. 코드를 다시 넣어 주세요.",
+  EXPIRED: "접속이 만료됐어요. 이름을 다시 넣어 주세요.",
+  BAD_NAME: "이름은 1~20자로 넣어 주세요.",
+  NAME_TAKEN: "이미 접속 중인 이름이에요. 다른 이름을 쓰거나 방장에게 말해 주세요.",
+  ROOM_LOCKED: "지금 경기 중이에요. 이번 판이 끝나면 들어올 수 있어요.",
+  ROOM_FULL: "자리가 꽉 찼어요. (최대 50명)",
+  REMOVED: "방장이 접속을 해제했어요.",
   PROTOCOL_MISMATCH: "화면이 예전 버전이에요. 새로고침(F5)해 주세요.",
   TOO_MANY_TRIES: "너무 많이 틀렸어요. 1분 뒤에 다시 시도해 주세요.",
 };
@@ -22,7 +27,7 @@ export class Net {
       if (typeof e.data !== "string") return this.on.snapshot?.(new DataView(e.data));
       const m = JSON.parse(e.data);
       if (m.type === "pong") { this.rtt = Math.round(performance.now() - m.t); return; }
-      if (m.type === "error") { this.stopped = true; this.on.refused?.(m.code, ERRORS[m.code] ?? m.code); return; }
+      if (m.type === "error") { this.stopped = true; ws.close(); this.on.refused?.(m.code, ERRORS[m.code] ?? m.code); return; }
       if (m.type === "closed") this.ended = true;
       if (m.type === "welcome") {
         this.tries = 0;

@@ -16,7 +16,7 @@
       <select id="adapter" aria-label="네트워크"></select>
       <button id="lan"></button>
       <output id="url" class="pill"></output>
-      <button id="copyUrl" class="ghost">주소 복사</button>
+      <button id="copyUrl" class="ghost">참가 주소 복사</button>
     </div>
     <button id="shutdown" class="ghost">서버 종료</button>
   </header>
@@ -28,13 +28,13 @@
         <textarea id="names" rows="2" placeholder="이름을 한 줄에 한 명씩 (여러 명을 한꺼번에 붙여넣어도 돼요)" aria-label="추가할 이름"></textarea>
         <button>추가</button>
       </form>
-      <div class="scroll"><table id="roster"><thead><tr><th>참가</th><th>이름</th><th>상태</th><th>코드</th><th></th></tr></thead><tbody></tbody></table></div>
-      <p class="row"><button id="copyCodes" class="ghost">전체 초대 문구 복사</button> <span class="hint">관전 코드 <b id="spectator"></b></span></p>
+      <div class="scroll"><table id="roster"><thead><tr><th>참가</th><th>이름</th><th>상태</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="row"><span class="hint">미리 넣지 않아도 참가자가 접속해서 이름을 쓰면 자동으로 추가돼요.</span><button id="copySpectator" class="ghost">관전 링크 복사</button></p>
     </section>
     <section class="card settings">
-      <h3>게임 설정</h3>
+      <h3 class="row">게임 설정 <button id="reset" class="ghost">기본값으로</button></h3>
+      <div class="field"><span>방장도 참가</span><select id="hostPlay" aria-label="방장이 직접 플레이할 캐릭터"></select></div>
       <div id="settings"></div>
-      <button id="reset" class="ghost">기본값으로</button>
       <p id="summary" class="hint"></p>
       <button id="start" class="big">게임 시작</button>
     </section>

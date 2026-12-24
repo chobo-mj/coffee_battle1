@@ -1,6 +1,7 @@
 import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
+import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -15,7 +16,7 @@ let state = null, inMatch = false, resultBox = null, noticeTimer;
 
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
-const view = new GameView($("game"), { extraTools: [abort] });
+const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }), extraTools: [abort] });
 const show = id => { for (const s of ["room", "game"]) $(s).hidden = s !== id; };
 function banner(text, ms) {
   clearTimeout(noticeTimer);
@@ -31,9 +32,14 @@ async function copy(text) {
 const net = new Net({
   refused() { banner("방장 주소가 만료됐어요. 서버 창에 나온 주소로 다시 열어 주세요."); },
   online(ok, text) { banner(ok ? null : text); },
-  host(m) { state = m; render(); },
+  welcome() {
+    // 새로고침하거나 끊겼다 돌아오면 뛰던 캐릭터를 다시 맡는다.
+    const id = sessionStorage.getItem("hostPlay");
+    if (id) net.send({ type: "play", id });
+  },
+  host(m) { state = m; if (inMatch && view.info) view.setMe(m.me); render(); },
   reply(m) { if (m.error) banner(m.error, 4000); },
-  start(m) { closeResult(); inMatch = true; view.start(m, null); show("game"); },
+  start(m) { closeResult(); inMatch = true; view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto); show("game"); document.activeElement?.blur(); release(); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
   result(m) {
@@ -44,7 +50,7 @@ const net = new Net({
     again.onclick = () => net.send({ type: "start" });
     back.onclick = () => { closeResult(); show("room"); net.send({ type: "lobby" }); };
     show("game");
-    setTimeout(() => { if (inMatch) return; view.stop(); resultBox = showResult($("game"), m, { drama, calm: view.calm, buttons: [again, back] }); }, drama ? 700 : 0);
+    setTimeout(() => { if (inMatch) return; view.stop(); resultBox = showResult($("game"), m, { myId: state.me, drama, calm: view.calm, buttons: [again, back] }); }, drama ? 700 : 0);
   },
 });
 function closeResult() { resultBox?.remove(); resultBox = null; }
@@ -90,16 +96,18 @@ function rosterRow(s) {
   on.onchange = () => net.send({ type: "edit", id: s.id, enabled: on.checked });
   const name = el("input", "name"); name.value = s.name; name.dataset.id = s.id; name.ariaLabel = "이름";
   name.onchange = () => net.send({ type: "edit", id: s.id, name: name.value });
-  const status = el("span", s.connected ? "on-line" : "off-line", !s.enabled ? "쉬는 중" : s.connected ? `${s.ready ? "준비 완료" : "접속"}${s.rtt >= 0 ? ` ${s.rtt}ms` : ""}` : "자동 플레이");
-  const link = el("button", "ghost", "초대"), again = el("button", "ghost", "새 코드"), remove = el("button", "ghost", "삭제");
+  const status = el("span", s.connected ? "on-line" : "off-line", !s.enabled ? "쉬는 중" : !s.connected ? "미접속 (자동)" : `${s.id === state.me ? "방장 (나)" : s.auto ? "접속 (자동)" : s.ready ? "준비 완료" : "직접 플레이"}${s.rtt >= 0 ? ` ${s.rtt}ms` : ""}`);
+  const link = el("button", "ghost", "개인 링크"), again = el("button", "ghost", "내보내기"), remove = el("button", "ghost", "삭제");
+  link.title = "이 사람만 쓰는 링크. 경기 중에 브라우저를 껐을 때도 이 링크로 돌아올 수 있어요.";
+  again.disabled = !s.connected || s.id === state.me;
   link.onclick = () => copy(invite(s));
   again.onclick = () => net.send({ type: "edit", id: s.id, newCode: true });
   remove.onclick = () => net.send({ type: "edit", id: s.id, remove: true });
-  cell(on); cell(name); cell(status); cell(el("code", "", s.code)); cell(link, " ", again, " ", remove);
+  cell(on); cell(name); cell(status); cell(link, " ", again, " ", remove);
   return tr;
 }
 const base = () => state.network.url ?? location.origin;
-const invite = s => `${s.name}: ${base()}/#${s.code}`;
+const invite = s => `${base()}/#${s.code}`;
 
 function render() {
   const players = state.slots.filter(s => s.enabled), n = state.network;
@@ -107,20 +115,21 @@ function render() {
   $("count").textContent = `${players.length}명`;
   // 이름을 고치는 중에는 표를 다시 그리지 않는다.
   if (!document.activeElement?.classList.contains("name")) $("roster").tBodies[0].replaceChildren(...state.slots.map(rosterRow));
-  $("spectator").textContent = state.spectatorCode;
+  $("hostPlay").replaceChildren(new Option("안 함 (구경만)", ""), ...players.filter(s => !s.connected || s.id === state.me).map(s => new Option(`${s.name}(으)로 직접 플레이`, s.id)));
+  $("hostPlay").value = state.me ?? "";
   const chosen = $("adapter").value;
   $("adapter").replaceChildren(...n.adapters.map(a => { const o = el("option", "", `${a.name} (${a.address})`); o.value = a.address; return o; }));
   $("adapter").value = n.address ?? (n.adapters.some(a => a.address === chosen) ? chosen : n.adapters[0]?.address ?? "");
   $("adapter").disabled = n.open;
   $("lan").textContent = n.open ? "접속 닫기" : "참가 접속 열기";
   $("lan").disabled = !n.open && !n.adapters.length;
-  $("url").textContent = n.open ? n.url : "아직 이 PC에서만 접속돼요";
+  $("url").textContent = n.open ? n.url : "왼쪽 버튼을 누르면 참가 주소가 나와요";
   $("copyUrl").hidden = !n.open;
   renderSettings(players.length);
-  const human = players.filter(s => s.connected && s.ready).length, waiting = players.filter(s => s.connected && !s.ready).length;
+  const human = players.filter(s => s.connected && !s.auto).length, waiting = players.filter(s => s.connected && !s.auto && !s.ready).length;
   const why = players.length < 2 ? "참가자를 2명 이상 추가해 주세요." : state.config.penaltyCount >= players.length ? "커피 담당 수를 참가자보다 적게 정해 주세요." : null;
   $("start").disabled = !!why;
-  $("summary").textContent = why ?? `직접 플레이 ${human}명, 자동 플레이 ${players.length - human}명으로 시작해요.${waiting ? ` (${waiting}명이 아직 준비 전)` : ""}`;
+  $("summary").textContent = why ?? `직접 플레이 ${human}명, 자동 플레이 ${players.length - human}명으로 시작해요.${waiting ? ` (${waiting}명은 아직 준비 버튼을 안 눌렀어요)` : ""}`;
   $("history").replaceChildren(...(state.history.length ? state.history.map(h => {
     const li = el("li"), when = new Date(h.atUtc).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     li.append(`${when} `);
@@ -133,11 +142,14 @@ function render() {
 $("addForm").onsubmit = e => { e.preventDefault(); if ($("names").value.trim()) net.send({ type: "add", names: $("names").value }); $("names").value = ""; };
 $("lan").onclick = () => net.send(state.network.open ? { type: "closeLan" } : { type: "openLan", address: $("adapter").value });
 $("copyUrl").onclick = () => copy(state.network.url);
-$("copyCodes").onclick = () => copy(state.slots.filter(s => s.enabled).map(invite).join("\n"));
+$("copySpectator").onclick = () => copy(`${base()}/#${state.spectatorCode}`);
+$("hostPlay").onchange = e => { const id = e.target.value; if (id) sessionStorage.setItem("hostPlay", id); else sessionStorage.removeItem("hostPlay"); net.send({ type: "play", id }); };
 $("start").onclick = () => net.send({ type: "start" });
 $("reset").onclick = () => setConfig(DEFAULTS);
 $("clearHistory").onclick = () => { if (confirm("이 PC에 저장된 기록을 모두 지울까요?")) net.send({ type: "clearHistory" }); };
 $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속이 끊겨요. 끌까요?")) net.send({ type: "shutdown" }); };
+
+const release = captureKeys(net, () => inMatch && !!state?.me);
 
 const key = location.hash.slice(1) || sessionStorage.getItem("hostKey");
 if (key) { sessionStorage.setItem("hostKey", key); history.replaceState(null, "", "/host"); net.connect({ hostKey: key }); }

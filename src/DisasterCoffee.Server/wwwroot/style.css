@@ -30,8 +30,6 @@ input:focus, textarea:focus { border-color: var(--ink); outline: none; }
 .hero .card { width: 360px; max-width: 100%; }
 .hero h1 { font-size: 56px; line-height: 1.1; color: var(--coral-d); }
 .hero .lead { margin: 6px 0 16px; }
-#code { font-size: 28px; letter-spacing: .2em; text-transform: uppercase; text-align: center; }
-#code::placeholder { letter-spacing: 0; font-size: 18px; }
 
 .lobby { display: grid; grid-template-columns: 1fr 340px; gap: 18px; padding: 0 24px 24px; align-items: start; }
 .side { display: grid; gap: 18px; }
@@ -67,7 +65,7 @@ td code { font: 16px Consolas, monospace; letter-spacing: .08em; }
 td button { font-size: 14px; padding: 1px 6px; border-width: 2px; }
 .on-line { color: var(--mint); } .off-line { color: var(--soft); }
 .row { margin-top: 10px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-.field { margin-bottom: 10px; }
+.field { margin-bottom: 6px; }
 .field > span { display: block; font-size: 15px; color: var(--soft); }
 .seg { display: flex; gap: 4px; }
 .seg button { flex: 1; background: #fff; color: var(--ink); border-color: var(--line); padding: 4px 6px; }
@@ -136,3 +134,24 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .proof code { word-break: break-all; user-select: all; }
 .result .row button { font-size: 20px; }
 @media (max-width: 1100px) { .hostgrid { grid-template-columns: 1fr 1fr; } }
+.modes { border: 0; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.modes legend { padding: 0; }
+.modes input { position: absolute; opacity: 0; width: 1px; }
+.modes span { display: block; text-align: center; border: 3px solid var(--line); border-radius: 12px; padding: 8px 4px; background: #fff; cursor: pointer; }
+.modes input:checked + span { background: var(--gold); border-color: var(--ink); }
+.modes input:focus-visible + span { outline: 3px solid #2f7fd6; outline-offset: 2px; }
+.me .seg { width: 100%; }
+#name { font-size: 24px; text-align: center; }
+.risk i { background: var(--gold); } .risk i.full { background: #ff5a3c; }
+.risk { margin-bottom: 4px; }
+.board li { background: linear-gradient(#8a5a3a, #8a5a3a) no-repeat 0 0 / 0 100%; }
+.board li.danger { background-image: linear-gradient(var(--coral-d), var(--coral-d)); background-color: transparent; }
+/* 맞는 순간: 가장자리가 한 번 붉게 번쩍이고 내 정보판이 흔들린다 */
+.hurt { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(230, 40, 20, .6)); }
+.hurt.on { animation: hurt .45s ease-out; }
+@keyframes hurt { 0% { opacity: 1; } }
+.mine-box.on { animation: jolt .35s; }
+@keyframes jolt { 20% { transform: translate(-6px, 4px) scale(1.06); } 45% { transform: translate(5px, -3px); } 70% { transform: translate(-3px, 1px); } }
+.calm .mine-box.on { animation: none; }
+.calm .hurt.on { animation-duration: .25s; opacity: 0; }
+h3.row { margin-top: 0; }

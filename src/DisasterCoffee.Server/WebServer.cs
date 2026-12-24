@@ -205,7 +205,8 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             if (error == null && TooManyFailures(ip)) error = "TOO_MANY_TRIES";
             if (error == null)
             {
-                error = room.Join(client, Text(first, "code")?.Trim().ToUpperInvariant(), Text(first, "token"), Text(first, "hostKey"));
+                error = room.Join(client, Text(first, "code")?.Trim().ToUpperInvariant(), Text(first, "token"), Text(first, "hostKey"),
+                    Text(first, "name"), first.TryGetProperty("auto", out var auto) && auto.GetBoolean());
                 if (error == "INVALID_CODE") Failed(ip);
             }
             if (error != null)
@@ -234,7 +235,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
                     client.Send(new { type = "pong", t = m.GetProperty("t").GetDouble() });
                     break;
                 case { } type when client.Role == Role.Host:
-                    var error = await HostCommand(type, m);
+                    var error = type == "play" ? room.HostPlay(client, Text(m, "id") is { Length: > 0 } id ? id : null) : await HostCommand(type, m);
                     client.Send(new { type = "reply", command = type, error });
                     break;
             }

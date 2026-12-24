@@ -4,7 +4,7 @@
 접속하지 않은 참가자의 대리 캐릭터. 이름이나 당첨 이력으로 능력을 조절하지 않는다. AI는 서버 내부에서 입력 벡터와 대시 요청만 생성한다. 사람과 동일한 이동·대시·쿨다운·충돌·무적 규칙, 공개 자료(이미 화면에 공개된 예고 도형/현재 위치/바람/자기 hp·cooldown)만 사용. 미래 재난 계획, 시드, 비공개 점수 판정, 정확한 미래 인간 입력 참조 금지. 전원 AI 모드도 동일 시뮬레이션. AI 의사결정 RNG는 참가자별 독립 스트림이며 재난·tie RNG와 분리.
 
 ## 상태 전이
-Lobby 미접속/준비 안 됨→Auto; 연결된 준비 완료→Human. Playing에서 Disconnect/ExplicitAuto/Idle→Auto, valid resume 및 explicit human 또는 허용된 이동 입력→Human. Controller generation/tick 변경을 서버에서 원자적으로 적용. 네트워크 timeout은 NETWORK_SPEC 준수. AI 입력·인간 입력을 동시에 적용하지 않고 전환 tick에 축, dash edge 초기화. 재접속 후 기존 캐릭터, 피해·위치·쿨다운 유지. 같은 token 복제 접속 시 하나의 세션만 유효. 사망 중에도 연결 상태 관리, 부활 전 이동 불가.
+Lobby 미접속/자동 플레이 선택→Auto; 접속해서 직접 플레이 선택→Human(준비 버튼은 신호일 뿐이며 5초간 움직임이 없으면 Idle 규칙 적용). Playing에서 Disconnect/ExplicitAuto/Idle→Auto, valid resume 및 explicit human 또는 허용된 이동 입력→Human. Controller generation/tick 변경을 서버에서 원자적으로 적용. 네트워크 timeout은 NETWORK_SPEC 준수. AI 입력·인간 입력을 동시에 적용하지 않고 전환 tick에 축, dash edge 초기화. 재접속 후 기존 캐릭터, 피해·위치·쿨다운 유지. 같은 token 복제 접속 시 하나의 세션만 유효. 사망 중에도 연결 상태 관리, 부활 전 이동 불가.
 
 ## 관측 모델
 PublicObservation: tick, self(position, velocity, dashReady), publicly visible hazards(warning/active geometry, 공개된 진행 방향/시간), nearby actor circles/velocities, wall/floor state. FutureHazardSchedule 및 raw world/rng 객체를 전달하지 않는다. 상대 정보는 길막 예측/회피만 사용하며 뒤쫓기/가두기 금지. 인간과 같은 공개 예고 이후 reaction delay 경과 후에만 새 위험을 의식.

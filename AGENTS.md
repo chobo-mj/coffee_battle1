@@ -1,7 +1,7 @@
 # Disaster Coffee — 개발 에이전트 지침
 
 ## 작업 시작 전
-1. [PLAN.md](PLAN.md)의 현재 단계와 선행 단계 완료 여부를 확인한다. 이번 PR은 문서만 추가하며 구현은 모두 미착수다.
+1. [PLAN.md](PLAN.md)의 현재 단계와 선행 단계 완료 여부를 확인한다.
 2. [GAME_RULES.md](GAME_RULES.md), [ARCHITECTURE.md](ARCHITECTURE.md), 해당 모듈 명세와 [TEST_PLAN.md](TEST_PLAN.md)를 먼저 읽는다.
 3. git status 및 기존 변경을 확인하고 사용자 변경을 덮어쓰지 않는다. 한 번에 승인된 단계만 구현한다. 범위 확장, 의존성 추가, 규칙 변경은 근거를 남기고 승인받는다.
 4. 새로운 작업 브랜치에서 구현하고 테스트와 문서를 함께 갱신한다. main 직접 push, 강제 push, 자동 merge, 실제 사내 데이터 반출 금지.
