@@ -131,12 +131,17 @@ export class GameView {
     // 새 스냅샷이 끊기면 100ms(3틱)까지만 앞서 그리고 멈춘다.
     const tick = clamp((now - this.offset) / STEP - DELAY, 0, last.tick + 3);
     const { g, canvas, info } = this;
-    const scale = Math.min(canvas.width / info.w, canvas.height / info.h);
-    const ox = (canvas.width - info.w * scale) / 2, oy = (canvas.height - info.h * scale) / 2;
+    // 위쪽 시계와 양옆 정보판이 경기장을 가리지 않게 자리를 비워 둔다.
+    const dpr = canvas.width / innerWidth, top = 60 * dpr, side = 158 * dpr, bottom = 6 * dpr;
+    const scale = Math.min((canvas.width - side * 2) / info.w, (canvas.height - top - bottom) / info.h);
+    const ox = (canvas.width - info.w * scale) / 2, oy = top + (canvas.height - top - bottom - info.h * scale) / 2;
     if (!this.backdrop) {
       this.backdrop = document.createElement("canvas");
       this.backdrop.width = Math.ceil(info.w * scale); this.backdrop.height = Math.ceil(info.h * scale);
-      this.backdrop.getContext("2d").drawImage(art.floor, 0, 0, this.backdrop.width, this.backdrop.height);
+      // 바닥 붕괴 판정과 같은 80단위 격자에 맞춰 타일을 깐다.
+      const b = this.backdrop.getContext("2d");
+      b.scale(scale, scale);
+      for (let y = 0; y < info.h / 80; y++) for (let x = 0; x < info.w / 80; x++) draw(b, (x + y) % 2 ? "tile2" : "tile1", x * 80 + 40, y * 80 + 40, 80.5, 80.5);
       this.pattern = g.createPattern(art.coffee, "repeat");
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -173,7 +178,7 @@ export class GameView {
         g.globalAlpha = .25 + .2 * Math.sin(tick * .5);
         g.fillStyle = "#ff3b1f";
         g.fillRect(x - 38, y - 38, 76, 76);
-      } else { g.globalAlpha = k; draw(g, "hot", x, y, 80); }
+      } else { g.globalAlpha = k; draw(g, "hot2", x, y, 80); }
     }
     g.globalAlpha = 1;
   }
@@ -256,7 +261,7 @@ export class GameView {
       if (fall > 0 && fall < 1) draw(g, "meteor", h.x + fall * 90, h.y - 26 - fall * 620, h.r * 1.5);
       if (tick >= h.start) {
         const k = (tick - h.start) / 20;
-        if (k < 1) { g.globalAlpha = 1 - k * k; draw(g, "boom", h.x, h.y, h.r * (1.9 + k * .7)); }
+        if (k < 1) { g.globalAlpha = 1 - k * k; draw(g, "boom2", h.x, h.y, h.r * (1.9 + k * .7)); }
       }
     } else if (h.kind === "Laser" && tick >= h.start && tick < h.end) {
       const a = h.angle + h.omega * (tick - h.start) / HZ, wide = h.r * (this.calm ? 2.6 : 2.5 + Math.sin(tick * 2) * .25);

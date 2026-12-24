@@ -1,0 +1,40 @@
+name: Windows 빌드
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: 테스트
+        run: dotnet test -c Release
+      - name: EXE 만들기
+        run: PYTHONUTF8=1 tools/publish.sh
+      - name: EXE 실행 확인
+        run: |
+          mkdir smoke
+          cp artifacts/win-x64/DisasterCoffee.exe smoke/
+          ./smoke/DisasterCoffee.exe --no-browser --data smoke/data > smoke/log.txt 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/health
+          cat smoke/log.txt | sed 's/#.*//'
+          url=$(grep -o 'http[^ ]*host#[0-9a-f]*' smoke/log.txt | head -1 | tr -d '\r')
+          dotnet run -c Release --project tools/Runner -- load "$url" 50 30 1
+          test -f smoke/data/history.json
+          # 이미 켜져 있을 때 두 번째 실행은 이유를 알리고 끝나야 한다.
+          ! ./smoke/DisasterCoffee.exe --no-browser --data smoke/data2 < /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DisasterCoffee-win-x64
+          path: |
+            artifacts/*.zip
+            artifacts/*.sha256

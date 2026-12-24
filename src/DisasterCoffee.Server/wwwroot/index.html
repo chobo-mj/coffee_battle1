@@ -23,10 +23,18 @@
 <main id="lobby" class="screen" hidden>
   <header class="bar"><h2>재난 커피</h2><span id="net" class="pill"></span></header>
   <div class="lobby">
-    <section class="card">
-      <h3>참가자 <span id="count"></span></h3>
-      <ul id="slots" class="slots"></ul>
-    </section>
+    <div>
+      <section class="card">
+        <h3>참가자 <span id="count"></span></h3>
+        <ul id="slots" class="slots"></ul>
+      </section>
+      <section class="card howto">
+        <h3>조작법</h3>
+        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 또는 방향키로 이동, <kbd>Space</kbd>로 대시</p>
+        <p>빨간 예고가 보이면 피하세요. 맞으면 벌점 1점, 세 번 맞아 쓰러지면 1점 더 붙어요.</p>
+        <p>후반에는 커피가 차오르고, 마지막 10초는 벌점이 2배예요.</p>
+      </section>
+    </div>
     <aside class="side">
       <section class="card me">
         <span id="myFace" class="face"></span>
@@ -35,12 +43,6 @@
         <p id="readyHint" class="hint"></p>
       </section>
       <section class="card"><h3>이번 판 규칙</h3><ul id="rules" class="rules"></ul></section>
-      <section class="card">
-        <h3>조작법</h3>
-        <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 또는 방향키로 이동, <kbd>Space</kbd>로 대시</p>
-        <p>빨간 예고가 보이면 피하세요. 맞으면 벌점 1점, 세 번 맞아 쓰러지면 1점 더 붙어요.</p>
-        <p>후반에는 커피가 차오르고, 마지막 10초는 벌점이 2배예요.</p>
-      </section>
     </aside>
   </div>
 </main>

@@ -53,31 +53,34 @@ CELL = 112
 for s in SKINS:
     base = key(f"{s}_a")
     bb = base.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
-    k = (CELL - 4) / (bb[3] - bb[1]) / base.width          # 원본 폭 대비 배율
+    k = (CELL - 4) / (bb[3] - bb[1]) * base.width          # 원본 폭 대비 배율
     for pose in ("a", "r1", "h", "k"):
         im = key(f"{s}_{pose}")
         b = im.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
         im = im.crop(b)
-        z = k * Image.open(f"{src}/{s}_{pose}.png").width
+        z = k / Image.open(f"{src}/{s}_{pose}.png").width
         z = min(z, (CELL - 2) / im.width, (CELL - 2) / im.height)
         im = small(im, (round(im.width * z), round(im.height * z)))
         cell = Image.new("RGBA", (CELL, CELL))
         cell.paste(im, ((CELL - im.width) // 2, CELL - 1 - im.height))   # 발 위치를 맞춘다
         frames[f"{s}_{pose}"] = cell
 
-for name, box in dict(meteor=150, boom=190, target=128, wind=120, cup=150, heart=48, bean=40, robot=36).items():
+for name, box in dict(meteor=150, boom2=190, target=128, wind=120, cup=150, heart=48, bean=40, robot=36).items():
     frames[name] = tight(key(name), box)
 bolt = key("bolt")
 frames["bolt"] = small(bolt.crop((bolt.getchannel("A").getbbox()[0], 0, bolt.getchannel("A").getbbox()[2], bolt.height)), (60, 200))
-for name in ("hot", "crack"):
-    frames[name] = Image.open(f"{src}/{name}.png").convert("RGBA").resize((120, 120), Image.LANCZOS)
+for name in ("hot2", "crack", "tile1", "tile2"):
+    im = Image.open(f"{src}/{name}.png").convert("RGBA")
+    d = im.width // 64   # 가장자리 여백을 잘라 타일이 빈틈없이 맞물리게 한다
+    frames[name] = im.crop((d, d, im.width - d, im.height - d)).resize((120, 120), Image.LANCZOS)
 # 검은 배경의 빛은 밝기를 투명도로 바꾼다.
 b = np.asarray(Image.open(f"{src}/beam.png").convert("RGB")).astype(np.float32)
-row = b[:, b.shape[1] // 4: b.shape[1] * 3 // 4].mean(1, keepdims=True).repeat(120, 1)
+row = b[:, :b.shape[1] // 8].mean(1, keepdims=True).repeat(120, 1)
 al = row.max(2)
 lit = np.where(al[:, 0] > 40)[0]
 row, al = row[lit[0]:lit[-1] + 1], al[lit[0]:lit[-1] + 1]
-rgb = row / np.maximum(al[..., None], 1) * 255
+al = np.clip((al - 40) * 255 / 215, 0, 255)
+rgb = row / np.maximum(row.max(2, keepdims=True), 1) * 255
 frames["beam"] = small(Image.fromarray(np.dstack([rgb, al]).clip(0, 255).astype(np.uint8), "RGBA"), (120, 48))
 
 W, x, y, h, m = 1232, 0, 0, 0, {}
@@ -93,10 +96,9 @@ for n in order:
 atlas.save(f"{out}/atlas.webp", quality=84, alpha_quality=90, method=6)
 json.dump(m, open(f"{out}/atlas.json", "w"), separators=(",", ":"))
 
-Image.open(f"{src}/floor.png").convert("RGB").save(f"{out}/floor.webp", quality=72, method=6)
 Image.open(f"{src}/hero.png").convert("RGB").save(f"{out}/hero.webp", quality=74, method=6)
 # 이음매가 보이지 않도록 네 귀퉁이를 섞어 반복 가능한 무늬로 만든다.
-c = np.asarray(Image.open(f"{src}/coffee.png").convert("RGB").resize((320, 320), Image.LANCZOS)).astype(np.float32)
+c = np.asarray(Image.open(f"{src}/coffee2.png").convert("RGB").resize((320, 320), Image.LANCZOS)).astype(np.float32)
 n, f = 256, 64
 t = np.linspace(0, 1, f)[None, :, None]
 c = np.concatenate([c[:, n:n + f] * (1 - t) + c[:, :f] * t, c[:, f:n]], 1)

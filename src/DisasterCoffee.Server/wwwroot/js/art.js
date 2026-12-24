@@ -6,11 +6,11 @@ export const RINGS = ["#f2644b", "#3f9d7c", "#3b82d6", "#b266d9", "#f0a91e"];
 export const art = {};
 
 export const ready = (async () => {
-  const [atlas, floor, coffee, map] = await Promise.all([
-    load("/assets/atlas.webp"), load("/assets/floor.webp"), load("/assets/coffee.webp"),
+  const [atlas, coffee, map] = await Promise.all([
+    load("/assets/atlas.webp"), load("/assets/coffee.webp"),
     fetch("/assets/atlas.json").then(r => r.json()),
   ]);
-  Object.assign(art, { atlas, floor, coffee, map });
+  Object.assign(art, { atlas, coffee, map });
 })();
 
 /** 중심 (x, y)에 너비 w로 그린다. h를 주면 비율을 무시한다. */
