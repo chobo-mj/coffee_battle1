@@ -370,6 +370,7 @@ public class CoreTests
             Assert.Same(r, g.Ranking());
             Assert.Equal(1, r.Count(x => x.Penalty));
             Assert.Equal(g.Ids.Select((_, i) => g.ScoreOf(i)).Min(), 10000 - r[0].Damage);
+            if (shape != Shape.Line) Assert.All(g.Ids.Select((_, i) => g.ScoreOf(i)), s => Assert.InRange(s, 0, 9000));   // AI는 90점을 넘지 않는다
             return g.Ids.Select((_, i) => g.ScoreOf(i) / 100.0);
         }).Average();
         double novice = Mean(AiLevel.Novice), normal = Mean(AiLevel.Normal), expert = Mean(AiLevel.Expert), hard = Mean(AiLevel.Normal, true);

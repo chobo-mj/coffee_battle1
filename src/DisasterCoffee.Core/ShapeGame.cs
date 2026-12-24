@@ -10,6 +10,8 @@ public sealed class ShapeGame : IRound
     /// <summary>점을 찍거나 살짝 그은 것은 실수로 보고 받지 않는다.</summary>
     public const double MinLength = 150;
     const double MinRadius = 80, MinLine = 400;
+    /// <summary>동그라미와 정사각형에서 AI가 받을 수 있는 가장 높은 점수(1이 만점).</summary>
+    const double AiBest = .9;
     const int FullScore = 10000, Samples = 96;
 
     readonly MatchConfig config;
@@ -32,7 +34,7 @@ public sealed class ShapeGame : IRound
         tieRng = new Rng(seed, "tie");
         Phase = new Rng(seed, "canvas").Range(0, Math.Tau);
         var rng = new Rng(seed, "shape-ai");
-        ai = [.. ids.Select(_ => (4000 + rng.Next(5000), Wobbly(rng)))];
+        ai = [.. ids.Select(_ => (4000 + rng.Next(5000), AiStroke(rng)))];
         scores = new int[ids.Count];
         strokes = new (double, double)[]?[ids.Count];
         ideals = new (double, double)[]?[ids.Count];
@@ -53,11 +55,14 @@ public sealed class ShapeGame : IRound
     {
         if (strokes[i] != null || points.Count is < 3 or > MaxPoints || Resample(points) is not { } even) return false;
         strokes[i] = even;
-        var (score, ideal) = config.Shape == Shape.Line ? ScoreLine(even) : ScoreClosed(even, config.Shape == Shape.Square);
+        var (score, ideal) = Grade(even);
         scores[i] = (int)Math.Round(FullScore * Math.Clamp(score, 0, 1));
         ideals[i] = ideal;
         return true;
     }
+
+    (double Score, (double, double)[] Ideal) Grade((double X, double Y)[] even) =>
+        config.Shape == Shape.Line ? ScoreLine(even) : ScoreClosed(even, config.Shape == Shape.Square);
 
     public bool AiStep(int i, double elapsedMs) => elapsedMs >= ai[i].Ms && Submit(i, ai[i].Stroke);
 
@@ -155,10 +160,25 @@ public sealed class ShapeGame : IRound
             [(mx + from * ux, my + from * uy), (mx + to * ux, my + to * uy)]);
     }
 
+    /// <summary>너무 잘 그린 동그라미와 정사각형은 버리고 다시 그린다.</summary>
+    (double, double)[] AiStroke(Rng rng)
+    {
+        while (true)
+        {
+            var stroke = Wobbly(rng);
+            if (config.Shape == Shape.Line || Grade(Resample(stroke)!).Score <= AiBest) return stroke;
+        }
+    }
+
     /// <summary>AI가 그릴 삐뚤빼뚤한 도형. 방해 설정이 켜지면 사람처럼 더 흔들린다.</summary>
     (double, double)[] Wobbly(Rng rng)
     {
-        var shake = config.Ai switch { AiLevel.Novice => .1, AiLevel.Normal => .06, _ => .03 }
+        var shake = (config.Shape, config.Ai) switch
+            {
+                (Shape.Line, AiLevel.Novice) => .1, (Shape.Line, AiLevel.Normal) => .06, (Shape.Line, _) => .03,
+                (Shape.Circle, AiLevel.Novice) => .16, (Shape.Circle, AiLevel.Normal) => .11, (Shape.Circle, _) => .07,
+                (_, AiLevel.Novice) => .12, (_, AiLevel.Normal) => .085, _ => .055,
+            }
             * (config.HideLine ? 1.4 : 1) * (config.MoveCanvas ? 1.6 : 1) * rng.Range(.5, 1.5);
         var waves = Enumerable.Range(1, 5).Select(n => (N: n * .5 + .5, Size: shake * rng.Range(.2, 1) / Math.Sqrt(n), At: rng.Range(0, Math.Tau))).ToArray();
         double Wave(double a) => waves.Sum(w => w.Size * Math.Sin(w.N * a + w.At));
