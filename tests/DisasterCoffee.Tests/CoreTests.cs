@@ -358,12 +358,33 @@ public class CoreTests
         Assert.InRange(Score(t => (200 + 600 * Math.Sin(Math.PI * t), 500)), 0, 10);       // 갔다가 되돌아온 선
     }
 
-    [Theory, InlineData(Shape.Circle), InlineData(Shape.Square), InlineData(Shape.Line)]
+    [Theory, InlineData(360), InlineData(720)]
+    public void Angle_score_counts_the_whole_turn_either_way(int max)
+    {
+        var targets = new HashSet<int>();
+        for (var n = 0; n < 200; n++)
+        {
+            var g = new ShapeGame(new() { Game = GameKind.Shape, Shape = Shape.Angle, AngleMax = max }, ["a", "b", "c", "d", "e"], [(byte)n]);
+            targets.Add(g.Target);
+            bool Turn(int i, double degrees) => g.Submit(i, [.. Enumerable.Range(0, 200).Select(k => degrees * k / 199 * Math.Tau / 360).Select(a => (Math.Round(500 + 400 * Math.Cos(a)), Math.Round(500 + 400 * Math.Sin(a))))]);
+            Assert.False(Turn(0, 2));                                // 실수로 건드린 것
+            Assert.True(Turn(0, g.Target) && Turn(1, -g.Target) && Turn(2, g.Target + 10) && Turn(3, g.Target + 360));
+            Assert.InRange(g.ScoreOf(0), 9960, 10000);
+            Assert.InRange(g.ScoreOf(1), 9960, 10000);
+            Assert.InRange(g.ScoreOf(2), 7960, 8040);
+            Assert.Equal(0, g.ScoreOf(3));                           // 한 바퀴 더 돈 것은 다른 각도다
+            Assert.InRange(g.AngleOf(2)!.Value, g.Target + 9.8, g.Target + 10.2);
+        }
+        Assert.All(targets, t => Assert.True(t % 360 is >= 10 and <= 350 && t < max, $"{t}"));
+        Assert.Equal(max == 720, targets.Any(t => t > 360));
+    }
+
+    [Theory, InlineData(Shape.Circle), InlineData(Shape.Square), InlineData(Shape.Line), InlineData(Shape.Angle)]
     public void Shape_game_penalizes_the_lowest_and_ai_gets_better_with_level(Shape shape)
     {
         double Mean(AiLevel ai, bool hard = false) => Enumerable.Range(0, 40).SelectMany(n =>
         {
-            var g = new ShapeGame(new() { Game = GameKind.Shape, Shape = shape, Ai = ai, HideLine = hard, MoveCanvas = hard }, [.. Enumerable.Range(0, 10).Select(i => $"p{i}")], [(byte)n]);
+            var g = new ShapeGame(new() { Game = GameKind.Shape, Shape = shape, Ai = ai, HideLine = hard, MoveCanvas = hard && shape != Shape.Angle }, [.. Enumerable.Range(0, 10).Select(i => $"p{i}")], [(byte)n]);
             for (var i = 0; i < 10; i++) { Assert.False(g.AiStep(i, 3999)); Assert.True(g.AiStep(i, 9000)); }
             Assert.True(g.AllDrawn);
             var r = g.Ranking();

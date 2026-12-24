@@ -8,12 +8,13 @@ import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", collision: "Normal", ai: "Normal", luck: 60, shape: "Circle", hideLine: false, moveCanvas: false };
+const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", collision: "Normal", ai: "Normal", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
 const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
-// 마지막 값은 그 설정을 쓰는 게임. 없으면 모든 게임에 쓴다.
+// 마지막 값은 그 설정을 쓰는 게임이나 도형. 없으면 모든 게임에 쓴다.
 const FIELDS = [
   ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"]]],
   ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
+  ["angleMax", "각도 범위", [[360, "0~360도"], [720, "0~720도"]], "Angle"],
   ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
   ["moveCanvas", "움직이는 종이", ON_OFF, "Shape"],
   ["durationSeconds", "게임 시간", [[30, "30초"], [45, "45초"], [60, "60초"]], "Disaster"],
@@ -95,13 +96,14 @@ function buildSettings() {
   stepper.append(el("span", "", "커피 담당 인원"), row);
   root.append(stepper);
   const groups = FIELDS.map(([key, label, options, game]) => {
-    const f = el("div", "field"), seg = el("div", "seg");
+    const f = el("div", options === ON_OFF ? "field half" : "field"), seg = el("div", "seg");
     const buttons = options.map(([value, text]) => { const b = el("button", "", text); b.onclick = () => setConfig({ [key]: value }); seg.append(b); return [value, b]; });
     f.append(el("span", "", label), seg);
     if (key === "game") root.prepend(f); else root.append(f);
     return () => {
-      f.hidden = game && state.config.game !== game;
-      buttons.forEach(([v, b]) => { b.ariaPressed = String(state.config[key] === v); });
+      const c = state.config;
+      f.hidden = game && game !== c.game && !(c.game === "Shape" && game === c.shape);
+      buttons.forEach(([v, b]) => { b.ariaPressed = String(c[key] === v); b.disabled = key === "moveCanvas" && c.shape === "Angle"; });
     };
   });
   const f = el("div", "field"), label = el("span"), range = el("input");

@@ -4,14 +4,14 @@ using System.Text;
 namespace DisasterCoffee.Core;
 
 public enum GameKind { Disaster, Shape }
-public enum Shape { Circle, Square, Line }
+public enum Shape { Circle, Square, Line, Angle }
 public enum Difficulty { Easy, Normal, Hard }
 public enum CollisionMode { None, Weak, Normal, Strong }
 public enum AiLevel { Novice, Normal, Expert }
 
 public sealed record MatchConfig
 {
-    public const string RulesVersion = "3";
+    public const string RulesVersion = "4";
 
     public GameKind Game { get; init; } = GameKind.Disaster;
     public int DurationSeconds { get; init; } = 60;
@@ -22,6 +22,8 @@ public sealed record MatchConfig
     public int Luck { get; init; } = 60;
     /// <summary>도형 그리기: 그릴 도형.</summary>
     public Shape Shape { get; init; } = Shape.Circle;
+    /// <summary>각도기: 제시할 각도의 범위. 360 또는 720.</summary>
+    public int AngleMax { get; init; } = 360;
     /// <summary>도형 그리기: 그리는 동안 선을 숨긴다.</summary>
     public bool HideLine { get; init; }
     /// <summary>도형 그리기: 종이가 계속 움직인다.</summary>
@@ -33,10 +35,11 @@ public sealed record MatchConfig
         DurationSeconds is not (30 or 45 or 60) ? "게임 시간은 30/45/60초만 가능해요." :
         PenaltyCount < 1 || PenaltyCount >= players ? "커피 담당 수는 1명 이상, 참가자 수보다 적어야 해요." :
         Luck is < 0 or > 100 ? "운 요소는 0~100이어야 해요." :
+        AngleMax is not (360 or 720) ? "각도 범위는 360도나 720도만 가능해요." :
         !Enum.IsDefined(Game) || !Enum.IsDefined(Shape) || !Enum.IsDefined(Difficulty) || !Enum.IsDefined(Collision) || !Enum.IsDefined(Ai) ? "알 수 없는 설정값이에요." : null;
 
     public string Hash(IEnumerable<string> rosterIds) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-        $"v{RulesVersion}|{Game}|{Shape}|{HideLine}|{MoveCanvas}|{DurationSeconds}|{PenaltyCount}|{Difficulty}|{Collision}|{Ai}|{Luck}|{string.Join(',', rosterIds)}")));
+        $"v{RulesVersion}|{Game}|{Shape}|{AngleMax}|{HideLine}|{MoveCanvas}|{DurationSeconds}|{PenaltyCount}|{Difficulty}|{Collision}|{Ai}|{Luck}|{string.Join(',', rosterIds)}")));
 
     /// <summary>시작 전에 공개하는 약속값. 끝난 뒤 seed를 공개하면 누구나 다시 계산해 확인할 수 있다.</summary>
     public static string Commit(string roundId, string configHash, byte[] seed) => Convert.ToHexStringLower(

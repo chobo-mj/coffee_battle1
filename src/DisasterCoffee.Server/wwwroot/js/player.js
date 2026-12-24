@@ -105,8 +105,9 @@ function renderLobby() {
   }
   const c = lobby.config, drawing = c.game === "Shape", onOff = v => v ? "켜짐" : "꺼짐";
   $("howDisaster").hidden = drawing;
-  $("howShape").hidden = !drawing;
-  $("rules").replaceChildren(...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
+  $("howShape").hidden = !drawing || c.shape === "Angle";
+  $("howAngle").hidden = !drawing || c.shape !== "Angle";
+  $("rules").replaceChildren(...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
     : [["게임", "재난 커피"], ["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
     ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]]).map(([k, v]) => {
     const li = document.createElement("li"), b = document.createElement("b");

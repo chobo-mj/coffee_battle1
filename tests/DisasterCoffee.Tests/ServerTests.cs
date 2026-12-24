@@ -295,8 +295,10 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task Shape_game_runs_from_start_to_result()
     {
         var (h, codes, ids) = await Roster(3);
-        await h.Send(new { type = "config", config = new { game = "Shape", hideLine = true } });
-        await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Shape");
+        await h.Send(new { type = "config", config = new { game = "Shape", shape = "Angle", moveCanvas = true } });   // 각도기에서는 종이가 움직이지 않는다
+        Assert.False((await h.Wait("host", m => m.GetProperty("config").GetProperty("shape").GetString() == "Angle"))!.Value.GetProperty("config").GetProperty("moveCanvas").GetBoolean());
+        await h.Send(new { type = "config", config = new { shape = "Circle", hideLine = true } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("hideLine").GetBoolean());
         using var a = await Join(codes[0]);
         using var b = await Join(codes[1]);
         await a.Wait("welcome");

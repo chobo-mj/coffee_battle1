@@ -354,6 +354,7 @@ public sealed class Room(Storage storage)
             var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
             foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
             var next = merged.Deserialize<MatchConfig>(Json.Options)!;
+            if (next.Shape == Shape.Angle) next = next with { MoveCanvas = false };   // 각도기 종이는 움직이지 않는다
             if (next.Validate(50) is { } error) return error;
             if (next == config) return null;
             config = next;
@@ -545,11 +546,12 @@ public sealed class Room(Storage storage)
             seed,
             commit = m.Commit,
             configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
+            target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
                 r.Id, name = names[r.Id], skin = IndexOf(r),
                 r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
-                score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)),
+                score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
             }),
         };
         if (voidReason == null) lastResult = result;
@@ -600,7 +602,8 @@ public sealed class Room(Storage storage)
         config = m.Config,
         startIn = (int)-m.DrawingMs,
         drawMs = ShapeGame.DrawMs,
-        minLength = ShapeGame.MinLength,
+        minLength = drawing.MinLength,
+        target = drawing.Target,
         phase = drawing.Phase,
         actors = m.Slots.Select((s, i) => new { s.Id, s.Name, drawn = drawing.Drawn(i) }),
     } : (object)new

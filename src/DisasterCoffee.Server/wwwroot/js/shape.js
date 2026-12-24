@@ -3,14 +3,16 @@ import { face } from "./art.js";
 import { play, bgm } from "./sound.js";
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-export const SHAPE = { Circle: "동그라미", Square: "정사각형", Line: "직선" };
+export const SHAPE = { Circle: "동그라미", Square: "정사각형", Line: "직선", Angle: "각도기" };
 const OBJECT = { Circle: "동그라미를", Square: "정사각형을", Line: "직선을" };
-const SIZE = 1000, MAX_POINTS = 200;
+const SIZE = 1000, MAX_POINTS = 200, ARM = 400;
+const around = (a, r) => [500 + r * Math.cos(a), 500 + r * Math.sin(a)];
 
 /** @param auto 내가 자동 플레이 중인지 알려주는 함수 */
 export function showShape(root, m, { myId, auto, net, calm, tools }) {
-  const zero = performance.now() + m.startIn, { shape, hideLine, moveCanvas } = m.config;
+  const zero = performance.now() + m.startIn, { shape, hideLine, moveCanvas } = m.config, dial = shape === "Angle";
   const iPlay = m.actors.some(a => a.id === myId);
+  let turned = 0, grab = 0;   // 각도기: 지금까지 돌린 각도, 잡은 곳의 각도
   let stroke = null, sent = m.actors.some(a => a.id === myId && a.drawn), over = false, beeped = 99;
 
   const box = el("div", "shapegame" + (calm ? " calm" : "")), side = el("div", "shapeside"), right = el("div", "shapeside");
@@ -19,7 +21,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   if (iPlay) list.append(rows.get(myId));   // 나는 항상 맨 앞에
   list.append(...rows.values());
   const twist = [hideLine && "선이 안 보여요", moveCanvas && "종이가 움직여요"].filter(Boolean).join(" · ");
-  side.append(el("h2", "", `${OBJECT[shape]} 그리세요`), el("p", "", `가장 비뚤어진 ${m.config.penaltyCount}명이 커피 담당!`), count, hint);
+  side.append(el("h2", "", dial ? "각도를 맞추세요" : `${OBJECT[shape]} 그리세요`), ...(dial ? [el("div", "target", `${m.target}°`)] : []), el("p", "", `가장 ${dial ? "많이 어긋난" : "비뚤어진"} ${m.config.penaltyCount}명이 커피 담당!`), count, hint);
   if (twist) side.append(el("p", "twist", twist));
   right.append(el("h4", "", "그리는 중"), list, ...tools);
   stage.append(canvas, big);
@@ -45,6 +47,14 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
     for (const p of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) {
       const r = canvas.getBoundingClientRect(), [dx, dy] = shift(p.timeStamp - zero);
       const at = [(p.clientX - r.left) / r.width * SIZE - dx, (p.clientY - r.top) / r.height * SIZE - dy].map(v => Math.min(SIZE, Math.max(0, Math.round(v))));
+      if (dial) {
+        if (Math.hypot(at[0] - 500, at[1] - 500) < 50) continue;   // 가운데에서는 각도가 마구 바뀐다
+        const a = Math.atan2(at[1] - 500, at[0] - 500);
+        if (!stroke.length) { grab = a; turned = 0; }
+        const d = a - grab - turned;
+        turned += d - Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+        at.splice(0, 2, ...around(turned, ARM).map(Math.round));
+      }
       const last = stroke.at(-1);
       if (!last || Math.hypot(at[0] - last[0], at[1] - last[1]) >= 3) stroke.push(at);
     }
@@ -62,6 +72,10 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   canvas.addEventListener("pointerdown", e => {
     const t = e.timeStamp - zero;
     if (e.button || !iPlay || auto() || sent || t < 0 || t >= m.drawMs) return;
+    if (dial) {
+      const r = canvas.getBoundingClientRect(), [x, y] = around(0, ARM);
+      if (Math.hypot((e.clientX - r.left) / r.width * SIZE - x, (e.clientY - r.top) / r.height * SIZE - y) > 90) return;
+    }
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     stroke = [];
@@ -71,6 +85,21 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, submit);
   // 내가 아직 화면 앞에 있다고 알린다. 끊기면 AI가 대신 그린다.
   const alive = setInterval(() => iPlay && net.send({ type: "input", x: 0, y: 0, dash: false }), 100);
+
+  // 각도기: 처음 선은 가늘게, 돌린 선은 굵게, 돌린 만큼은 감기는 호로 보여준다.
+  function paintDial() {
+    const a = stroke ? turned : 0, end = around(a, ARM);
+    g.lineCap = g.lineJoin = "round";
+    g.strokeStyle = "#c9a27e"; g.lineWidth = 5; g.beginPath(); g.moveTo(500, 500); g.lineTo(...around(0, ARM)); g.stroke();
+    if (!hideLine || sent || !stroke) {
+      g.strokeStyle = "#3f9c78"; g.lineWidth = 7; g.beginPath();
+      for (let i = 0; i <= 90; i++) g.lineTo(...around(a * i / 90, 100 + 12 * Math.abs(a * i / 90)));
+      g.stroke();
+      g.strokeStyle = "#4a2c20"; g.lineWidth = 12; g.beginPath(); g.moveTo(500, 500); g.lineTo(...end); g.stroke();
+      g.fillStyle = "#f2644b"; g.beginPath(); g.arc(...end, 26, 0, 7); g.fill(); g.lineWidth = 5; g.stroke();
+    }
+    g.fillStyle = "#4a2c20"; g.beginPath(); g.arc(500, 500, 13, 0, 7); g.fill();
+  }
 
   function paint(t) {
     const side = Math.round(canvas.clientWidth * devicePixelRatio), k = side / SIZE;
@@ -82,6 +111,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
     g.fillStyle = "#fffdf8"; g.fillRect(0, 0, SIZE, SIZE);
     g.strokeStyle = "#f0e2cf"; g.lineWidth = 3;
     g.save(); g.beginPath(); g.rect(0, 0, SIZE, SIZE); g.clip(); g.stroke(lines); g.restore();
+    if (dial) return paintDial();
     if (!stroke?.length) return;
     if (!hideLine || sent) {
       g.strokeStyle = "#4a2c20"; g.lineWidth = 12; g.lineCap = g.lineJoin = "round";
@@ -112,7 +142,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
       else if (t < 0 ? ready <= 3 : n <= 5 && n > 0) play("beep");
     }
     hint.textContent = !iPlay ? "모두 그리고 있어요" : auto() ? "자동 플레이라 AI가 대신 그려요" : sent ? "제출했어요! 다른 사람을 기다리는 중…"
-      : t < 0 ? "마우스를 누른 채 한 번에 그려요. 떼면 바로 제출!" : left <= 0 ? "시간 끝!" : stroke ? "떼면 바로 제출!" : "지금 그리세요!";
+      : t < 0 ? dial ? "빨간 끝을 끌어서 돌려요. 떼면 바로 제출!" : "마우스를 누른 채 한 번에 그려요. 떼면 바로 제출!" : left <= 0 ? "시간 끝!" : stroke ? "떼면 바로 제출!" : dial ? "빨간 끝을 잡고 돌리세요!" : "지금 그리세요!";
   })();
 
   return {

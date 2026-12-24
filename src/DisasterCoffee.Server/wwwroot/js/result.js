@@ -17,6 +17,7 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
   let skip = !drama || calm;
   const losers = r.ranking.filter(x => x.penalty);
   const many = losers.length > 3, shapes = r.ranking.some(x => x.score != null);
+  const made = x => r.target && x.angle != null ? ` (${x.angle}°)` : "";
   const badge = (x, pose, note) => {
     const w = el("div", "winner");
     w.append(shapes ? drawing(x) : face(x.skin, pose), el("span", "", x.name));
@@ -45,8 +46,10 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
     }
     const mine = losers.some(x => x.id === myId);
     title.textContent = mine ? "커피 잘 마실게요!" : losers.length === 1 ? "커피 담당 확정!" : `커피 담당 ${losers.length}명 확정!`;
+    if (r.target) title.append(el("span", "asked", `제시한 각도 ${r.target}°`));
+    box.classList.toggle("dial", !!r.target);
     stage.classList.toggle("many", many);
-    stage.replaceChildren(...losers.map(x => badge(x, "k", `${shapes ? points(x) : `벌점 ${x.damage}점`}${x.tied ? ` (7초 맞추기 ${record(x)}${miss(x)})` : ""}`)));
+    stage.replaceChildren(...losers.map(x => badge(x, "k", `${shapes ? points(x) + made(x) : `벌점 ${x.damage}점`}${x.tied ? ` (7초 맞추기 ${record(x)}${miss(x)})` : ""}`)));
     play("win");
     bgm("lobby");
     const list = el("ol", "ranks");
@@ -60,6 +63,7 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
     if (shapes) gallery.append(...r.ranking.toReversed().map((x, i) => {
       const li = el("li", (x.penalty ? "danger " : "") + (x.id === myId ? "self" : ""));
       li.append(drawing(x), el("span", "", `${i + 1}. ${x.name}`), el("b", "", points(x)));
+      if (made(x)) li.append(el("small", "", `${x.angle}°`));
       if (x.tied) li.append(el("small", "", record(x)));
       return li;
     }));

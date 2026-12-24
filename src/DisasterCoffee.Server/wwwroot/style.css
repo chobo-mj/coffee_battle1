@@ -149,6 +149,7 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .shapeside { display: grid; gap: 8px; justify-items: center; text-align: center; min-width: 0; }
 .shapeside h2 { font-size: 30px; } .shapeside p, .shapeside h4 { margin: 0; } .shapehint { font-size: 20px; color: #ffdfa8; min-height: 3em; }
 .shapecount { font-size: clamp(120px, 19vw, 280px); line-height: 1; color: var(--gold); } .shapecount.hurry { color: var(--coral); }
+.shapeside .target { font-size: clamp(56px, 6.5vw, 100px); line-height: 1; color: #fff; white-space: nowrap; }
 .twist { background: var(--coral-d); border-radius: 12px; padding: 4px 14px; }
 .shapestage { position: relative; } .shapestage .bigtext { font-size: 30vh; }
 .shapestage .bigtext.faint { opacity: .28; }
@@ -168,6 +169,10 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .gallery.few li { width: 124px; font-size: 16px; } .gallery.few .drawing { width: 92px; height: 92px; }
 .gallery.many { gap: 5px; } .gallery.many li { width: 69px; font-size: 11px; padding: 3px; } .gallery.many .drawing { width: 44px; height: 44px; }
 .gallery b { color: var(--gold); font-weight: normal; font-size: 15px; } .gallery.many b { font-size: 12px; } .gallery .danger { background: var(--coral-d); } .gallery .self { outline: 2px solid var(--gold); }
+.asked { background: var(--coral-d); border-radius: 12px; padding: 4px 14px; margin-left: 14px; font-size: 20px; vertical-align: middle; display: inline-block; }
+/* 각도기는 돌린 각도까지 한 줄 더 있어서 자리를 넓힌다 */
+.dial .winners:not(.many) .drawing { width: 100px; height: 100px; } .dial .gallery { max-height: 60vh; }
+#settings { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; } #settings .field { grid-column: span 2; } #settings .half { grid-column: span 1; }
 .proof { font-size: 13px; color: #d9c0ad; max-width: 860px; }
 .proof code { word-break: break-all; user-select: all; }
 .result .row button { font-size: 20px; }
