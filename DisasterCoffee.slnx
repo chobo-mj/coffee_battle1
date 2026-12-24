@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DisasterCoffee.Core/DisasterCoffee.Core.csproj" />
+    <Project Path="src/DisasterCoffee.Server/DisasterCoffee.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DisasterCoffee.Tests/DisasterCoffee.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Runner/Runner.csproj" />
+  </Folder>
+</Solution>

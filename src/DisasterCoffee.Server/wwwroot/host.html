@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>재난 커피 방장</title>
+<link rel="icon" href="/assets/icon.webp">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/host.js"></script>
+</head>
+<body>
+<main id="room" class="screen">
+  <header class="bar">
+    <h2>재난 커피 <small>방장</small></h2>
+    <div class="net">
+      <select id="adapter" aria-label="네트워크"></select>
+      <button id="lan"></button>
+      <output id="url" class="pill"></output>
+      <button id="copyUrl" class="ghost">참가 주소 복사</button>
+    </div>
+    <button id="sound" class="ghost"></button>
+    <button id="shutdown" class="ghost">서버 종료</button>
+  </header>
+  <p id="warning" class="error" role="alert"></p>
+  <div class="hostgrid">
+    <section class="card">
+      <h3>참가자 <span id="count"></span></h3>
+      <form id="addForm">
+        <textarea id="names" rows="2" placeholder="이름을 한 줄에 한 명씩 (여러 명을 한꺼번에 붙여넣어도 돼요)" aria-label="추가할 이름"></textarea>
+        <button>추가</button>
+      </form>
+      <div class="scroll"><table id="roster"><thead><tr><th>참가</th><th>이름</th><th>상태</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="row"><span class="hint">미리 넣지 않아도 참가자가 접속해서 이름을 쓰면 자동으로 추가돼요.</span><button id="copySpectator" class="ghost">관전 링크 복사</button></p>
+    </section>
+    <section class="card settings">
+      <h3 class="row">게임 설정 <button id="reset" class="ghost">기본값으로</button></h3>
+      <div class="field"><span>방장도 참가</span><select id="hostPlay" aria-label="방장이 직접 플레이할 캐릭터"></select></div>
+      <div id="settings"></div>
+      <p id="summary" class="hint"></p>
+      <button id="start" class="big">게임 시작</button>
+    </section>
+    <section class="card">
+      <h3>지난 기록 <button id="clearHistory" class="ghost small">모두 지우기</button></h3>
+      <ol id="history" class="history scroll"></ol>
+    </section>
+  </div>
+</main>
+<main id="game" class="screen" hidden></main>
+<div id="banner" class="banner" role="status" hidden></div>
+</body>
+</html>

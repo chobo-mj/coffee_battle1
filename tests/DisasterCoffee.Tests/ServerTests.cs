@@ -1,0 +1,348 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using DisasterCoffee.Core;
+using DisasterCoffee.Server;
+
+namespace DisasterCoffee.Tests;
+
+/// <summary>실제 Kestrel과 실제 웹소켓으로 확인한다.</summary>
+public sealed class ServerTests : IAsyncLifetime
+{
+    readonly string dir = Path.Combine(Path.GetTempPath(), "dc-" + Guid.NewGuid().ToString("N"));
+    readonly int port = FreePort();
+    readonly CancellationTokenSource stop = new();
+    Room room = null!;
+    WebServer server = null!;
+    Thread loop = null!;
+
+    static int FreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        return ((IPEndPoint)l.LocalEndpoint).Port;
+    }
+
+    public async Task InitializeAsync()
+    {
+        room = new Room(new Storage(dir));
+        room.Load();
+        server = new WebServer(room, port, null, null);
+        await server.StartLocal();
+        loop = new Thread(() => room.Loop(stop.Token));
+        loop.Start();
+    }
+
+    public async Task DisposeAsync()
+    {
+        stop.Cancel();
+        loop.Join();
+        await server.Stop();
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+    }
+
+    sealed class Bot(ClientWebSocket ws) : IDisposable
+    {
+        public byte[]? Snapshot;
+        public async Task Send(object m) => await ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(m), WebSocketMessageType.Text, true, default);
+        public async Task Raw(string s) => await ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, default);
+
+        /// <summary>조건에 맞는 JSON 메시지를 기다린다. 연결이 닫히면 null.</summary>
+        public async Task<JsonElement?> Wait(string type, Func<JsonElement, bool>? match = null, int ms = 5000)
+        {
+            using var limit = new CancellationTokenSource(ms);
+            var buffer = new byte[256 * 1024];
+            while (true)
+            {
+                var n = 0;
+                WebSocketReceiveResult r;
+                try
+                {
+                    do { r = await ws.ReceiveAsync(new ArraySegment<byte>(buffer, n, buffer.Length - n), limit.Token); n += r.Count; } while (!r.EndOfMessage);
+                }
+                catch (WebSocketException) { return null; }
+                if (r.MessageType == WebSocketMessageType.Close) return null;
+                if (r.MessageType == WebSocketMessageType.Binary) { Snapshot = buffer[..n]; if (type == "snapshot") return default(JsonElement); continue; }
+                var m = JsonDocument.Parse(buffer.AsMemory(0, n)).RootElement.Clone();
+                if (m.GetProperty("type").GetString() == type && (match == null || match(m))) return m;
+            }
+        }
+        /// <summary>서버가 강제로 끊지 않고 닫기 인사를 보냈는가</summary>
+        public WebSocketCloseStatus? Closed => ws.CloseStatus;
+        public void Dispose() => ws.Dispose();
+    }
+
+    async Task<Bot> Open(string? origin = null)
+    {
+        var ws = new ClientWebSocket();
+        ws.Options.SetRequestHeader("Origin", origin ?? $"http://127.0.0.1:{port}");
+        await ws.ConnectAsync(new($"ws://127.0.0.1:{port}/ws"), default);
+        return new(ws);
+    }
+
+    async Task<Bot> Hello(object hello)
+    {
+        var b = await Open();
+        await b.Send(hello);
+        return b;
+    }
+    Task<Bot> Join(string code) => Hello(new { type = "hello", v = 1, code });
+    Task<Bot> Host() => Hello(new { type = "hello", v = 1, hostKey = room.HostKey });
+
+    async Task<(Bot Host, string[] Codes, string[] Ids)> Roster(int n)
+    {
+        var h = await Host();
+        await h.Send(new { type = "add", names = string.Join("\n", Enumerable.Range(1, n).Select(i => $"Unit{i:00}")) });
+        var s = (await h.Wait("host", m => m.GetProperty("slots").GetArrayLength() == n))!.Value.GetProperty("slots");
+        return (h, [.. s.EnumerateArray().Select(x => x.GetProperty("code").GetString()!)], [.. s.EnumerateArray().Select(x => x.GetProperty("id").GetString()!)]);
+    }
+    static string Error(JsonElement? m) => m!.Value.GetProperty("code").GetString()!;
+
+    [Fact] // NET-01
+    public async Task Roster_rules_and_wrong_codes()
+    {
+        var (h, codes, _) = await Roster(50);
+        Assert.Equal(50, codes.Distinct().Count());
+        await h.Send(new { type = "add", names = "Unit51" });
+        Assert.Contains("50명", (await h.Wait("reply", m => m.TryGetProperty("error", out _)))!.Value.GetProperty("error").GetString());
+        Assert.NotNull(room.AddPlayers("unit01"));
+        Assert.Null(Room.NormalizeName("가\u202E나"));
+        Assert.Null(Room.NormalizeName(new string('가', 21)));
+        Assert.Equal("가나", Room.NormalizeName("  가나 "));
+        for (var i = 0; i < 5; i++) Assert.Equal("INVALID_CODE", Error(await (await Join("ZZZZZZ")).Wait("error")));
+        Assert.Equal("TOO_MANY_TRIES", Error(await (await Join(codes[0])).Wait("error")));
+    }
+
+    [Fact] // 공용 주소로 들어와 이름과 직접/자동을 고른다. 방장도 한 자리를 맡아 뛴다.
+    public async Task Join_by_name_and_host_plays()
+    {
+        var (h, _, ids) = await Roster(2);
+        using var a = await Hello(new { type = "hello", v = 1, name = " unit01 ", auto = false });
+        Assert.Equal(ids[0], (await a.Wait("welcome"))!.Value.GetProperty("id").GetString());
+        using var b = await Hello(new { type = "hello", v = 1, name = "새사람", auto = true });
+        Assert.NotNull(await b.Wait("welcome"));
+        Assert.Equal("NAME_TAKEN", Error(await (await Hello(new { type = "hello", v = 1, name = "Unit01" })).Wait("error")));
+        Assert.Equal("BAD_NAME", Error(await (await Hello(new { type = "hello", v = 1, name = "  " })).Wait("error")));
+
+        await h.Send(new { type = "play", id = ids[0] });
+        Assert.Contains("이미", (await h.Wait("reply", m => m.TryGetProperty("error", out _)))!.Value.GetProperty("error").GetString());
+        await h.Send(new { type = "play", id = ids[1] });
+        await h.Wait("host", m => m.GetProperty("me").GetString() == ids[1]);
+        Assert.Equal("NAME_TAKEN", Error(await (await Hello(new { type = "hello", v = 1, name = "Unit02" })).Wait("error")));
+
+        await h.Send(new { type = "start" });
+        await h.Wait("snapshot");
+        await h.Wait("snapshot");
+        bool Ai(int i) => (h.Snapshot![4 + i * 9 + 4] & 2) != 0;
+        Assert.False(Ai(0));   // 준비를 누르지 않아도 직접 고른 사람은 직접 뛴다
+        Assert.False(Ai(1));   // 방장
+        Assert.True(Ai(2));    // 자동을 고른 사람
+        Assert.Equal("ROOM_LOCKED", Error(await (await Hello(new { type = "hello", v = 1, name = "지각생" })).Wait("error")));
+        await h.Send(new { type = "abort" });
+    }
+
+    [Fact] // 강제로 끊으면 Windows에서 거절 이유가 사라질 수 있다.
+    public async Task Rejection_reason_arrives_before_a_clean_close()
+    {
+        using var b = await Join("ZZZZZZ");
+        Assert.Equal("INVALID_CODE", Error(await b.Wait("error")));
+        Assert.Null(await b.Wait("never"));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, b.Closed);
+    }
+
+    [Fact] // 연달아 바꾼 설정이 서로를 되돌리지 않는다.
+    public async Task Quick_setting_changes_are_merged()
+    {
+        var (h, _, _) = await Roster(3);
+        await h.Send(new { type = "config", config = new { durationSeconds = 30 } });
+        await h.Send(new { type = "config", config = new { difficulty = "Hard" } });
+        var state = await h.Wait("host", m => m.GetProperty("config").GetProperty("difficulty").GetString() == "Hard");
+        Assert.Equal(30, state!.Value.GetProperty("config").GetProperty("durationSeconds").GetInt32());
+    }
+
+    [Fact] // NET-02
+    public async Task Players_cannot_use_host_powers_or_foreign_origin()
+    {
+        var (_, codes, _) = await Roster(3);
+        using var p = await Join(codes[0]);
+        Assert.NotNull(await p.Wait("welcome"));
+        await p.Send(new { type = "start" });
+        await p.Send(new { type = "add", names = "Hacker" });
+        await p.Send(new { type = "ping", t = 1, rtt = 0 });
+        await p.Wait("pong");
+        Assert.Equal(Phase.Lobby, room.Phase);
+        Assert.Equal("SLOT_TAKEN", Error(await (await Join(codes[0])).Wait("error")));
+        await Assert.ThrowsAsync<WebSocketException>(() => Open("http://evil.example"));
+        using var bad = await Hello(new { type = "hello", v = 1, hostKey = "nope" });
+        Assert.Equal("INVALID_CODE", Error(await bad.Wait("error")));
+        using var old = await Hello(new { type = "hello", v = 99, code = codes[1] });
+        Assert.Equal("PROTOCOL_MISMATCH", Error(await old.Wait("error")));
+        using var junk = await Join(codes[2]);
+        await junk.Wait("welcome");
+        await junk.Raw("{\"type\":\"input\",\"x\":\"a\"");
+        Assert.Null(await junk.Wait("never"));
+        using var http = new HttpClient();
+        var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/") { Headers = { Host = "evil.example" } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.SendAsync(req)).StatusCode);
+    }
+
+    [Fact] // NET-03, NET-04
+    public async Task Input_moves_only_me_and_reconnect_keeps_position()
+    {
+        var (h, codes, _) = await Roster(4);
+        var p = await Join(codes[1]);
+        var token = (await p.Wait("welcome"))!.Value.GetProperty("token").GetString();
+        await p.Send(new { type = "ready", ready = true });
+        await h.Wait("host", m => m.GetProperty("slots")[1].GetProperty("ready").GetBoolean());
+        await h.Send(new { type = "start" });
+        await h.Send(new { type = "start" });
+        var start = (await p.Wait("start"))!.Value;
+        Assert.Contains("이미", (await h.Wait("reply", m => m.TryGetProperty("error", out _)))!.Value.GetProperty("error").GetString());
+        Assert.False(start.TryGetProperty("seed", out _));
+
+        async Task<(int Tick, double X, bool Ai)> See(Bot b, int minTick)
+        {
+            while (true)
+            {
+                await b.Wait("snapshot");
+                var s = b.Snapshot!;
+                var tick = BitConverter.ToUInt16(s, 1);
+                if (tick >= minTick) return (tick, BitConverter.ToUInt16(s, 4 + 9) / 10.0, (s[4 + 9 + 4] & 2) != 0);
+            }
+        }
+        // 브라우저처럼 카운트다운 동안에도 중립 입력을 계속 보낸다.
+        for (var i = 0; i < 31; i++) { await p.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
+        var before = await See(p, 91);
+        Assert.False(before.Ai);
+        var after = before;
+        while (after.X > before.X - 40 && after.Tick < before.Tick + 90)
+        {
+            await p.Send(new { type = "input", x = -1, y = 0, dash = false, actorId = "other", score = 0 });
+            after = await See(p, after.Tick + 1);
+            Assert.False(after.Ai);
+        }
+        Assert.True(after.X <= before.X - 40, $"{before.X}->{after.X}");
+        p.Dispose();
+        await Task.Delay(200);
+        var gone = await See(h, 0);
+        while (!gone.Ai) gone = await See(h, 0);
+        using var again = await Hello(new { type = "hello", v = 1, token });
+        Assert.NotNull(await again.Wait("start"));
+        Assert.NotNull(await again.Wait("hazards"));
+        await again.Send(new { type = "input", x = 0, y = 1, dash = false });
+        var back = await See(again, 0);
+        while (back.Ai) back = await See(again, 0);
+
+        Assert.NotNull(room.AddPlayers("Late"));
+        await h.Send(new { type = "abort" });
+        var r = (await h.Wait("result"))!.Value;
+        Assert.Equal(0, r.GetProperty("ranking").GetArrayLength());
+        Assert.Contains("무효", r.GetProperty("voidReason").GetString());
+    }
+
+    [Fact] // 동점이면 7초 맞추기로 가른다. 누른 시각은 서버가 확인하고, 자동 자리는 AI가 누른다.
+    public async Task Tie_is_settled_by_the_seven_second_game()
+    {
+        var (h, codes, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { durationSeconds = 30, difficulty = "Easy", ai = "Expert" } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("ai").GetString() == "Expert");
+        // 전원 자동이면 경기가 시드만으로 정해지므로, 셋 다 동점이 되는 시드를 미리 찾는다.
+        var cfg = new MatchConfig { DurationSeconds = 30, Difficulty = Difficulty.Easy, Ai = AiLevel.Expert };
+        for (var n = 0; ; n++)
+        {
+            var seed = new byte[32];
+            BitConverter.TryWriteBytes(seed, n);
+            var w = new World(cfg, ids, seed);
+            while (!w.Finished) w.Step();
+            if (w.TieGroup().Count < 3) continue;
+            room.NewSeed = () => seed;
+            break;
+        }
+        using var a = await Join(codes[0]);
+        using var b = await Join(codes[1]);
+        foreach (var x in new[] { a, b }) { await x.Wait("welcome"); await x.Send(new { type = "auto", on = true }); }
+        await h.Wait("lobby", m => m.GetProperty("slots").EnumerateArray().Count(s => s.GetProperty("auto").GetBoolean()) == 2);
+        await h.Send(new { type = "start" });
+        var t = (await a.Wait("tiebreak", null, 32000))!.Value;
+        var began = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(3, t.GetProperty("players").GetArrayLength());
+        Assert.Equal(1, t.GetProperty("penalty").GetInt32());
+        var wait = t.GetProperty("startIn").GetInt32();
+        foreach (var x in new[] { a, b }) await x.Send(new { type = "auto", on = false });
+        async Task At(int ms) { while (began.ElapsedMilliseconds < wait + ms) { foreach (var x in new[] { a, b }) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(Math.Clamp((int)(wait + ms - began.ElapsedMilliseconds), 1, 100)); } }
+        await At(300);
+        await b.Send(new { type = "stop", ms = 300 });     // 시작 직후의 실수는 무시된다
+        await At(5000);
+        await b.Send(new { type = "stop", ms = 7000 });    // 아직 5초인데 7초라고 우겨도 통하지 않는다
+        await At(7050);
+        await a.Send(new { type = "stop", ms = 7001 });    // 지연 범위 안이면 본인 화면의 값을 인정한다
+        await a.Send(new { type = "stop", ms = 7000 });    // 두 번째부터는 무시한다
+        Assert.Equal(7001, (await a.Wait("stopped", m => m.GetProperty("id").GetString() == ids[0]))!.Value.GetProperty("ms").GetInt32());
+        Assert.False((await b.Wait("stopped", m => m.GetProperty("id").GetString() == ids[0]))!.Value.TryGetProperty("ms", out _));
+        var r = (await h.Wait("result", null, 8000))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
+        Assert.Equal(ids[1], r[0].GetProperty("id").GetString());
+        Assert.InRange(r[0].GetProperty("stopMs").GetInt32(), 4900, 5500);
+        Assert.Equal([true, false, false], r.Select(x => x.GetProperty("penalty").GetBoolean()));
+        Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
+    }
+
+    [Fact] // NET-05, RULE-04, STORE-01
+    public async Task Full_match_result_is_verifiable_saved_and_resent()
+    {
+        var (h, codes, ids) = await Roster(5);
+        await h.Send(new { type = "config", config = new { durationSeconds = 30, penaltyCount = 2, difficulty = "Hard", collision = "Normal", ai = "Normal", luck = 60 } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("durationSeconds").GetInt32() == 30);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await h.Send(new { type = "start" });
+        var start = (await h.Wait("start"))!.Value;
+        Assert.NotNull(room.SetConfig(JsonSerializer.SerializeToElement(new { luck = 10 })));
+        var r = (await h.Wait("result", null, 50000))!.Value;
+        Assert.Equal(2, r.GetProperty("ranking").EnumerateArray().Count(x => x.GetProperty("penalty").GetBoolean()));
+        var cfg = new MatchConfig { DurationSeconds = 30, PenaltyCount = 2, Difficulty = Difficulty.Hard };
+        var seed = Convert.FromHexString(r.GetProperty("seed").GetString()!);
+        Assert.Equal(start.GetProperty("commit").GetString(), MatchConfig.Commit(r.GetProperty("roundId").GetString()!, cfg.Hash(ids), seed));
+        // 전원 AI 경기이므로 공개된 시드로 다시 돌리면 결과가 같아야 한다.
+        var replay = new World(cfg, ids, seed);
+        while (!replay.Finished) replay.Step();
+        var tie = new TieBreak(replay.TieGroup(), seed, cfg.Ai);
+        for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, TieBreak.TargetMs + 150);
+        Assert.True(clock.Elapsed.TotalSeconds < (tie.Ids.Count > 0 ? 44 : 30), $"{clock.Elapsed}");
+        Assert.Equal(replay.Ranking(tie).Select(x => x.Id), r.GetProperty("ranking").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
+
+        using var late = await Join(codes[0]);
+        Assert.Equal(r.GetProperty("roundId").GetString(), (await late.Wait("result"))!.Value.GetProperty("roundId").GetString());
+        var reopened = new Storage(dir);
+        Assert.Equal(5, reopened.Load().Roster.Count);
+        Assert.Single(reopened.History);
+    }
+
+    [Fact] // STORE-01
+    public void Broken_file_is_kept_and_unwritable_folder_warns()
+    {
+        var d = Path.Combine(dir, "x");
+        Directory.CreateDirectory(d);
+        File.WriteAllText(Path.Combine(d, "settings.json"), "{oops");
+        var s = new Storage(d);
+        Assert.Empty(s.Load().Roster);
+        Assert.NotNull(s.Warning);
+        Assert.Equal("{oops", File.ReadAllText(Path.Combine(d, "settings.json.broken")));
+        var blocked = new Storage(Path.Combine(d, "settings.json", "sub"));
+        blocked.Save(new(1, new(), []));
+        Assert.Contains("실패", blocked.Warning);
+    }
+
+    [Fact]
+    public async Task Spectators_are_limited_to_five()
+    {
+        var seats = new List<Bot>();
+        for (var i = 0; i < 5; i++)
+        {
+            seats.Add(await Join(room.SpectatorCode));
+            Assert.NotNull(await seats[i].Wait("welcome"));
+        }
+        Assert.Equal("SPECTATORS_FULL", Error(await (await Join(room.SpectatorCode)).Wait("error")));
+        seats.ForEach(s => s.Dispose());
+    }
+}

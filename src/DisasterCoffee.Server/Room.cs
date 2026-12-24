@@ -1,0 +1,617 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DisasterCoffee.Core;
+
+namespace DisasterCoffee.Server;
+
+public enum Phase { Lobby, Playing, Result }
+
+public sealed class Slot
+{
+    public required string Id { get; init; }
+    public required string Name { get; set; }
+    public required string Code { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string? Token { get; set; }
+    public Client? Client { get; set; }
+    /// <summary>방장에게 보이는 신호일 뿐, 직접 플레이 여부에는 영향을 주지 않는다.</summary>
+    public bool Ready { get; set; }
+    /// <summary>본인이 자동 플레이를 골랐다. 끄기 전에는 키를 눌러도 돌아오지 않는다.</summary>
+    public bool Auto { get; set; }
+    public long LastSeen { get; set; }
+    public long LastMoved { get; set; }
+}
+
+/// <summary>방 하나의 모든 상태. 네트워크 스레드와 게임 루프는 gate를 잡고만 접근한다.</summary>
+public sealed class Room(Storage storage)
+{
+    public const int MaxSpectators = 5;
+    const string CodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+    readonly Lock gate = new();
+    readonly List<Slot> slots = [];
+    readonly HashSet<Client> watchers = [];   // 관전자와 방장
+    MatchConfig config = new();
+    Match? match;
+    object? lastResult;
+
+    public string HostKey { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+    public string SpectatorCode { get; } = NewCode();
+    /// <summary>방장 화면에 보여줄 LAN 공개 상태. 웹 서버 쪽에서 채운다.</summary>
+    public Func<object> NetworkInfo { get; set; } = () => new { };
+
+    /// <summary>테스트에서 같은 경기를 다시 만들 때만 바꾼다.</summary>
+    public Func<byte[]> NewSeed { get; set; } = () => RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>동점 안내와 3초 세기를 보여준 뒤 타이머가 흐르기 시작한다.</summary>
+    const int TieLeadMs = 6000;
+    /// <summary>네트워크 지연 보정 한도. 이보다 이른 시각을 보내면 서버 시계 기준으로 자른다.</summary>
+    const int TieLagMs = 300;
+
+    sealed record Match(string RoundId, World World, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
+    {
+        public int Announced;
+        public TieBreak? Tie;
+        public long TieAt;
+        /// <summary>7초 타이머의 현재 값. 시작 전에는 음수다.</summary>
+        public double TieMs => Stopwatch.GetElapsedTime(TieAt).TotalMilliseconds - TieLeadMs;
+    }
+
+    public Phase Phase { get; private set; }
+
+    public void Load()
+    {
+        var s = storage.Load();
+        if (s.Config.Validate(50) == null) config = s.Config;
+        foreach (var p in s.Roster.Take(50))
+            if (NormalizeName(p.Name) is { } name) slots.Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled });
+    }
+
+    static string NewId() => Guid.NewGuid().ToString("N")[..12];
+    static string NewCode() => RandomNumberGenerator.GetString(CodeAlphabet, 6);
+
+    /// <summary>표시 문자 1~20자, 제어 문자 금지. 잘못된 이름이면 null.</summary>
+    public static string? NormalizeName(string? raw)
+    {
+        if (raw is null || raw.Length > 200) return null;
+        var name = raw.Trim().Normalize(NormalizationForm.FormC);
+        if (name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator)) return null;
+        return new StringInfo(name).LengthInTextElements is >= 1 and <= 20 ? name : null;
+    }
+
+    // ───────── 접속 ─────────
+
+    /// <summary>이름, 개인 코드, 재접속 토큰 중 하나로 입장한다. 실패하면 오류 코드를 돌려준다.</summary>
+    public string? Join(Client client, string? code, string? token, string? hostKey, string? name = null, bool auto = false)
+    {
+        lock (gate)
+        {
+            if (hostKey != null)
+            {
+                if (!client.ViaLoopback || !Same(hostKey, HostKey)) return "INVALID_CODE";
+                client.Role = Role.Host;
+                watchers.Add(client);
+                client.Send(new { type = "welcome", role = "host" });
+                SendFullSync(client);
+                client.Send(HostState(client));
+                return null;
+            }
+            if (code != null && Same(code, SpectatorCode))
+            {
+                if (watchers.Count(w => w.Role == Role.Spectator) >= MaxSpectators) return "SPECTATORS_FULL";
+                client.Role = Role.Spectator;
+                watchers.Add(client);
+                client.Send(new { type = "welcome", role = "spectator" });
+                SendFullSync(client);
+                return null;
+            }
+            Slot? slot;
+            if (token != null) slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+            else if (name != null)
+            {
+                if (NormalizeName(name) is not { } n) return "BAD_NAME";
+                slot = slots.Find(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (slot?.Client != null) return "NAME_TAKEN";
+                // 경기 중에는 이름만으로 남의 캐릭터를 가져갈 수 없다. 본인은 토큰이나 개인 링크로 돌아온다.
+                if (Phase == Phase.Playing) return "ROOM_LOCKED";
+                if (slot == null)
+                {
+                    if (slots.Count >= 50) return "ROOM_FULL";
+                    slots.Add(slot = new() { Id = NewId(), Name = n, Code = NewCode() });
+                    Save();
+                }
+            }
+            else
+            {
+                slot = slots.Find(s => code != null && Same(code, s.Code));
+                if (slot?.Client != null) return "SLOT_TAKEN";
+            }
+            if (slot == null) return token != null ? "EXPIRED" : "INVALID_CODE";
+            if (!slot.Enabled) return "NOT_PLAYING";
+            slot.Client?.Close();   // 같은 토큰으로 다시 오면 새 연결만 살린다.
+            if (token == null) slot.Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            slot.Client = client;
+            if (token == null) slot.Auto = auto;
+            slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
+            client.Slot = slot;
+            client.Send(new { type = "welcome", role = "player", id = slot.Id, name = slot.Name, token = slot.Token });
+            SendFullSync(client);
+            Changed();
+            return null;
+        }
+    }
+
+    static bool Same(string a, string b) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+
+    public void Leave(Client client)
+    {
+        lock (gate)
+        {
+            var watching = watchers.Remove(client);
+            var playing = Release(client);
+            if (!watching || playing) Changed();
+        }
+    }
+
+    /// <summary>연결이 맡고 있던 자리를 비우고 AI에게 넘긴다.</summary>
+    bool Release(Client client)
+    {
+        if (client.Slot is not { } slot || slot.Client != client) return false;
+        client.Slot = null;
+        slot.Client = null;
+        slot.Ready = false;
+        SetController(slot, Controller.Ai);
+        return true;
+    }
+
+    /// <summary>방장이 방장 화면에서 직접 뛸 캐릭터를 고른다. id가 없으면 그만둔다.</summary>
+    public string? HostPlay(Client client, string? id)
+    {
+        lock (gate)
+        {
+            if (id != null && client.Slot?.Id == id) return null;
+            var slot = id == null ? null : slots.Find(s => s.Id == id && s.Enabled);
+            if (id != null && slot == null) return "명단에 없는 참가자예요.";
+            if (slot?.Client != null) return "이미 다른 사람이 접속한 이름이에요.";
+            Release(client);
+            if (slot != null)
+            {
+                slot.Client = client;
+                slot.Token = null;
+                slot.Auto = false;
+                slot.Ready = true;
+                slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
+                client.Slot = slot;
+            }
+            Changed();
+            return null;
+        }
+    }
+
+    // ───────── 참가자 명령 ─────────
+
+    public void SetReady(Client client, bool ready)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { } s || s.Client != client || Phase == Phase.Playing) return;
+            s.Ready = ready;
+            Changed();
+        }
+    }
+
+    public void Input(Client client, double x, double y, bool dash)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { } s || s.Client != client || match == null) return;
+            var i = Array.IndexOf(match.Slots, s);
+            if (i < 0) return;
+            var now = Stopwatch.GetTimestamp();
+            s.LastSeen = now;
+            if (x != 0 || y != 0)
+            {
+                s.LastMoved = now;
+                if (!s.Auto) SetController(s, Controller.Human);
+            }
+            match.World.SetInput(i, x, y, dash);
+        }
+    }
+
+    /// <summary>7초 맞추기에서 내 타이머를 멈춘다. 본인 화면의 값을 쓰되 서버 시계로 확인한다.</summary>
+    public void StopTimer(Client client, int ms)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Tie: { } tie } m) return;
+            var i = tie.IndexOf(s.Id);
+            var now = (int)m.TieMs;
+            if (i >= 0 && tie.Stop(i, Math.Clamp(ms, now - TieLagMs, now))) Stopped(tie, i);
+        }
+    }
+
+    /// <summary>멈췄다는 사실만 모두에게 알리고, 기록은 본인에게만 먼저 알린다.</summary>
+    void Stopped(TieBreak tie, int i)
+    {
+        foreach (var c in Everyone())
+            c.Send(new { type = "stopped", id = tie.Ids[i], ms = c.Slot?.Id == tie.Ids[i] ? tie.StopOf(i) : null });
+    }
+
+    public void SetAuto(Client client, bool auto)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { } s || s.Client != client) return;
+            s.Auto = auto;
+            s.LastSeen = s.LastMoved = Stopwatch.GetTimestamp();
+            SetController(s, auto ? Controller.Ai : Controller.Human);
+            Changed();
+        }
+    }
+
+    void SetController(Slot s, Controller c)
+    {
+        if (match == null) return;
+        var i = Array.IndexOf(match.Slots, s);
+        if (i >= 0) match.World.SetController(i, c);
+    }
+
+    // ───────── 방장 명령 (오류가 있으면 사용자에게 보여줄 문장을 돌려준다) ─────────
+
+    public string? AddPlayers(string text)
+    {
+        lock (gate)
+        {
+            if (Phase == Phase.Playing) return "경기 중에는 명단을 바꿀 수 없어요.";
+            var errors = new List<string>();
+            foreach (var line in text.Split(['\n', ',', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (NormalizeName(line) is not { } name) errors.Add("이름은 1~20자여야 해요.");
+                else if (Taken(name, null)) errors.Add($"'{name}'은 이미 있어요.");
+                else if (slots.Count >= 50) { errors.Add("최대 50명까지예요."); break; }
+                else slots.Add(new() { Id = NewId(), Name = name, Code = NewCode() });
+            }
+            RosterChanged();
+            return errors.Count == 0 ? null : string.Join(" ", errors.Distinct().Take(3));
+        }
+    }
+
+    bool Taken(string name, Slot? except) =>
+        slots.Any(s => s != except && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    public string? EditPlayer(string id, string? name, bool? enabled, bool remove, bool newCode)
+    {
+        lock (gate)
+        {
+            if (Phase == Phase.Playing) return "경기 중에는 명단을 바꿀 수 없어요.";
+            if (slots.Find(s => s.Id == id) is not { } slot) return "없는 참가자예요.";
+            if (name != null)
+            {
+                if (NormalizeName(name) is not { } n) return "이름은 1~20자여야 해요.";
+                if (Taken(n, slot)) return $"'{n}'은 이미 있어요.";
+                slot.Name = n;
+            }
+            if (enabled is { } e) slot.Enabled = e;
+            if (newCode) slot.Code = NewCode();
+            if (remove) slots.Remove(slot);
+            if (remove || newCode || !slot.Enabled)
+            {
+                slot.Token = null;
+                slot.Ready = false;
+                if (slot.Client is { } c)
+                {
+                    Release(c);
+                    if (c.Role != Role.Host) c.Send(new { type = "error", code = "REMOVED" });
+                }
+            }
+            RosterChanged();
+            return null;
+        }
+    }
+
+    void RosterChanged()
+    {
+        Save();
+        Changed();
+    }
+
+    void Save() => storage.Save(new(1, config, [.. slots.Select(s => new Profile(s.Id, s.Name, s.Enabled))]));
+
+    /// <summary>보낸 항목만 바꾼다. 전체를 받으면 연달아 누른 변경이 서로를 되돌린다.</summary>
+    public string? SetConfig(JsonElement change)
+    {
+        lock (gate)
+        {
+            if (Phase == Phase.Playing) return "경기 중에는 설정을 바꿀 수 없어요.";
+            var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
+            foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
+            var next = merged.Deserialize<MatchConfig>(Json.Options)!;
+            if (next.Validate(50) is { } error) return error;
+            if (next == config) return null;
+            config = next;
+            foreach (var s in slots) s.Ready = false;   // 바뀐 규칙을 다시 확인하게 한다.
+            RosterChanged();
+            return null;
+        }
+    }
+
+    public string? Start()
+    {
+        lock (gate)
+        {
+            if (Phase == Phase.Playing) return "이미 경기 중이에요.";
+            var playing = slots.Where(s => s.Enabled).ToArray();
+            if (config.Validate(playing.Length) is { } error) return error;
+            var ids = playing.Select(s => s.Id).ToArray();
+            var seed = NewSeed();
+            var roundId = Guid.NewGuid().ToString("N");
+            var world = new World(config, ids, seed);
+            var now = Stopwatch.GetTimestamp();
+            for (var i = 0; i < playing.Length; i++)
+            {
+                playing[i].LastSeen = now;
+                playing[i].LastMoved = now + Stopwatch.Frequency * 3;
+                if (playing[i] is { Client: not null, Auto: false }) world.SetController(i, Controller.Human);
+            }
+            match = new(roundId, world, playing, seed, MatchConfig.Commit(roundId, config.Hash(ids), seed), config, now);
+            Phase = Phase.Playing;
+            lastResult = null;
+            Changed();
+            Broadcast(RoundStart(match));
+            return null;
+        }
+    }
+
+    public string? Abort(string reason)
+    {
+        lock (gate)
+        {
+            if (match == null) return "진행 중인 경기가 없어요.";
+            Finish(reason);
+            return null;
+        }
+    }
+
+    public void BackToLobby()
+    {
+        lock (gate)
+        {
+            if (Phase != Phase.Result) return;
+            Phase = Phase.Lobby;
+            lastResult = null;
+            Changed();
+        }
+    }
+
+    public void ClearHistory()
+    {
+        storage.ClearHistory();
+        lock (gate) Changed();
+    }
+
+    // ───────── 게임 루프 ─────────
+
+    /// <summary>전용 스레드에서 돈다. 단조 시계 기준으로 밀린 틱을 최대 3개씩 따라잡는다.</summary>
+    public void Loop(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            Tick();
+            Thread.Sleep(4);
+        }
+        lock (gate)
+        {
+            if (match != null) Finish("서버 종료로 무효");
+            foreach (var c in Everyone()) c.Send(new { type = "closed" });
+        }
+    }
+
+    void Tick()
+    {
+        lock (gate)
+        {
+            if (match is not { } m) return;
+            if (m.Tie != null)
+            {
+                TieTick(m, m.Tie);
+                return;
+            }
+            var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt).TotalSeconds * Rules.Hz);
+            if (due - m.World.Tick > 2 * Rules.Hz)
+            {
+                Finish("서버 지연으로 무효");
+                return;
+            }
+            var steps = Math.Min(3, due - m.World.Tick);
+            if (steps <= 0) return;
+            CheckConnections(m);
+            for (var i = 0; i < steps && !m.World.Finished; i++) m.World.Step();
+
+            var fresh = m.World.Visible.Where(h => h.Id > m.Announced).ToArray();
+            if (fresh.Length > 0)
+            {
+                m.Announced = fresh.Max(h => h.Id);
+                Broadcast(new { type = "hazards", list = fresh });
+            }
+            var data = Snapshot(m.World);
+            foreach (var c in Everyone()) c.SendSnapshot(data);
+            if (!m.World.Finished) return;
+            if (m.World.TieGroup() is not { Count: > 0 } tied)
+            {
+                Finish(null);
+                return;
+            }
+            m.Tie = new(tied, m.Seed, m.Config.Ai);
+            m.TieAt = Stopwatch.GetTimestamp();
+            foreach (var s in m.Slots) s.LastSeen = m.TieAt;
+            foreach (var c in Everyone()) c.Send(TieState(m, m.Tie, c));
+        }
+    }
+
+    void TieTick(Match m, TieBreak tie)
+    {
+        var ms = m.TieMs;
+        for (var i = 0; i < tie.Ids.Count; i++)
+        {
+            var s = Array.Find(m.Slots, s => s.Id == tie.Ids[i])!;
+            var ai = s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
+            if (ai && tie.AiStep(i, ms)) Stopped(tie, i);
+        }
+        // 제한 시간 직전에 누른 값이 지연 때문에 버려지지 않게 조금 더 기다린다.
+        if (tie.Finished(ms - TieLagMs)) Finish(null);
+    }
+
+    void CheckConnections(Match m)
+    {
+        var now = Stopwatch.GetTimestamp();
+        for (var i = 0; i < m.Slots.Length; i++)
+        {
+            var s = m.Slots[i];
+            if (m.World.Actors[i].Controller != Controller.Human) continue;
+            var silent = Stopwatch.GetElapsedTime(s.LastSeen, now).TotalSeconds;
+            var idle = Stopwatch.GetElapsedTime(s.LastMoved, now).TotalSeconds;
+            if (silent > 1 || idle > 5) m.World.SetController(i, Controller.Ai);
+            else if (silent > .3) m.World.SetInput(i, 0, 0, false);
+        }
+    }
+
+    /// <summary>void 이유가 있으면 당첨자 없이 끝낸다. 결과는 여기서 딱 한 번 만들어진다.</summary>
+    void Finish(string? voidReason)
+    {
+        var m = match!;
+        match = null;
+        var names = m.Slots.ToDictionary(s => s.Id, s => s.Name);
+        var seed = Convert.ToHexStringLower(m.Seed);
+        var ranking = voidReason == null ? m.World.Ranking(m.Tie) : [];
+        int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r))).ToList();
+        storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
+        Phase = voidReason == null ? Phase.Result : Phase.Lobby;
+        object result = new
+        {
+            type = "result",
+            roundId = m.RoundId,
+            voidReason,
+            seed,
+            commit = m.Commit,
+            configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
+            ranking = ranking.Select(r => new
+            {
+                r.Id, name = names[r.Id], skin = Array.FindIndex(m.Slots, s => s.Id == r.Id),
+                r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
+            }),
+        };
+        if (voidReason == null) lastResult = result;
+        Broadcast(result);
+        Changed();
+    }
+
+    /// <summary>
+    /// 이진 스냅샷: [1][tick u16][n u8] 뒤에 참가자당 9바이트
+    /// [x*10 u16][y*10 u16][상태 비트][hp][누적 피해][대시 대기 틱][부활 남은 틱].
+    /// </summary>
+    public static byte[] Snapshot(World w)
+    {
+        var data = new byte[4 + w.Actors.Length * 9];
+        data[0] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(1), (ushort)w.Tick);
+        data[3] = (byte)w.Actors.Length;
+        var o = 4;
+        foreach (var a in w.Actors)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(o), (ushort)Math.Round(a.X * 10));
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(o + 2), (ushort)Math.Round(a.Y * 10));
+            data[o + 4] = (byte)((a.Alive ? 1 : 0) | (a.Controller == Controller.Ai ? 2 : 0) | (w.Tick < a.InvulnerableUntil ? 4 : 0)
+                | (w.Tick < a.DashUntil ? 8 : 0) | (w.Tick < a.PhaseUntil ? 16 : 0));
+            data[o + 5] = (byte)a.Hp;
+            data[o + 6] = (byte)Math.Min(255, a.Damage);
+            data[o + 7] = (byte)Math.Clamp(a.DashReady - w.Tick, 0, 255);
+            data[o + 8] = (byte)Math.Clamp(a.RespawnAt - w.Tick, 0, 255);
+            o += 9;
+        }
+        return data;
+    }
+
+    // ───────── 알림 ─────────
+
+    IEnumerable<Client> Everyone() => slots.Where(s => s.Client != null).Select(s => s.Client!).Union(watchers);
+
+    void Broadcast(object message)
+    {
+        foreach (var c in Everyone()) c.Send(message);
+    }
+
+    static object RoundStart(Match m) => new
+    {
+        type = "start",
+        roundId = m.RoundId,
+        commit = m.Commit,
+        config = m.Config,
+        w = m.World.W,
+        h = m.World.H,
+        startTick = Rules.CountdownTicks,
+        endTick = m.World.EndTick,
+        actors = m.Slots.Select(s => new { s.Id, s.Name }),
+    };
+
+    static object TieState(Match m, TieBreak tie, Client client) => new
+    {
+        type = "tiebreak",
+        startIn = (int)-m.TieMs,
+        target = TieBreak.TargetMs,
+        limit = TieBreak.LimitMs,
+        ignore = TieBreak.IgnoreMs,
+        penalty = m.Config.PenaltyCount - m.World.Actors.Count(a => a.Damage > m.World.Actors.First(x => x.Id == tie.Ids[0]).Damage),
+        players = tie.Ids.Select((id, i) => new { id, stopped = tie.StopOf(i) != null, ms = client.Slot?.Id == id ? tie.StopOf(i) : null }),
+    };
+
+    void SendFullSync(Client client)
+    {
+        client.Send(LobbyState());
+        if (match is { } m)
+        {
+            client.Send(RoundStart(m));
+            client.Send(new { type = "hazards", list = m.World.Visible });
+            if (m.Tie != null) client.Send(TieState(m, m.Tie, client));
+        }
+        else if (lastResult != null) client.Send(lastResult);
+    }
+
+    object LobbyState() => new
+    {
+        type = "lobby",
+        phase = Phase,
+        config,
+        slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, connected = s.Client != null, s.Ready, s.Auto }),
+    };
+
+    object HostState(Client host) => new
+    {
+        type = "host",
+        me = host.Slot?.Id,
+        phase = Phase,
+        config,
+        slots = slots.Select(s => new { s.Id, s.Name, s.Code, s.Enabled, connected = s.Client != null, s.Ready, s.Auto, rtt = s.Client?.Rtt ?? -1 }),
+        spectatorCode = SpectatorCode,
+        spectators = watchers.Count(w => w.Role == Role.Spectator),
+        network = NetworkInfo(),
+        warning = storage.Warning,
+        history = storage.History.Take(50),
+    };
+
+    public void Changed()
+    {
+        lock (gate)
+        {
+            Broadcast(LobbyState());
+            foreach (var w in watchers)
+                if (w.Role == Role.Host) w.Send(HostState(w));
+        }
+    }
+}
