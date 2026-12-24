@@ -1,0 +1,285 @@
+using DisasterCoffee.Core;
+
+namespace DisasterCoffee.Tests;
+
+public class CoreTests
+{
+    static readonly byte[] Seed = [.. Enumerable.Range(0, 32).Select(i => (byte)i)];
+    static string[] Ids(int n) => [.. Enumerable.Range(1, n).Select(i => $"Unit{i:00}")];
+    static byte[] SeedOf(int i) => [.. BitConverter.GetBytes(i), .. new byte[28]];
+
+    static World Empty(int n, MatchConfig? c = null, params Hazard[] hazards)
+    {
+        var w = new World(c ?? new(), Ids(n), Seed, [.. hazards]);
+        for (var i = 0; i < n; i++) w.SetController(i, Controller.Human);
+        while (!w.Playing) w.Step();
+        return w;
+    }
+    static Hazard Everywhere(int start, int end) => new() { Id = start, Kind = HazardKind.Meteor, Warn = start, Start = start, End = end, R = 5000 };
+    static void Place(World w, int i, double x, double y) { w.Actors[i].X = x; w.Actors[i].Y = y; }
+
+    [Theory] // RULE-01
+    [InlineData(30, 2, 1)] [InlineData(45, 10, 9)] [InlineData(60, 50, 1)] [InlineData(60, 50, 49)]
+    public void Match_ends_on_time_with_exactly_K(int seconds, int n, int k)
+    {
+        var w = new World(new() { DurationSeconds = seconds, PenaltyCount = k }, Ids(n), Seed);
+        while (!w.Finished) w.Step();
+        Assert.Equal((seconds - 2) * Rules.Hz, w.Tick);
+        var r = w.Ranking();
+        Assert.Equal(k, r.Count(x => x.Penalty));
+        Assert.Equal(r.Select(x => x.Damage).OrderDescending(), r.Select(x => x.Damage));
+        var before = w.Actors.Sum(a => a.Damage);
+        w.Step();
+        Assert.Equal(before, w.Actors.Sum(a => a.Damage));
+        Assert.Same(r, w.Ranking());
+    }
+
+    [Theory]
+    [InlineData(1, 1, 60, 60)] [InlineData(51, 1, 60, 60)] [InlineData(5, 5, 60, 60)] [InlineData(5, 0, 60, 60)]
+    [InlineData(5, 1, 61, 60)] [InlineData(5, 1, 60, 101)]
+    public void Bad_config_is_rejected(int n, int k, int d, int luck) =>
+        Assert.NotNull(new MatchConfig { PenaltyCount = k, DurationSeconds = d, Luck = luck }.Validate(n));
+
+    [Fact] // RULE-02
+    public void Simultaneous_hazards_count_once_and_invulnerability_lasts_45_ticks()
+    {
+        var s = Rules.CountdownTicks + 10;
+        var w = Empty(2, null, Everywhere(s, s + 500), Everywhere(s, s + 500) with { Id = 2 });
+        while (w.Tick <= s) w.Step();
+        Assert.Equal(1, w.Actors[0].Damage);
+        while (w.Tick <= s + 44) w.Step();
+        Assert.Equal(1, w.Actors[0].Damage);
+        w.Step();
+        Assert.Equal(2, w.Actors[0].Damage);
+    }
+
+    [Fact] // RULE-02
+    public void Knockout_costs_one_extra_and_respawns_with_full_hp()
+    {
+        var s = Rules.CountdownTicks + 10;
+        var w = Empty(2, null, Everywhere(s, s + 91));
+        while (w.Tick <= s + 90) w.Step();
+        var a = w.Actors[0];
+        Assert.Equal((0, 4, false), (a.Hp, a.Damage, a.Alive));
+        while (w.Tick <= s + 90 + Rules.RespawnTicks) w.Step();
+        Assert.Equal((3, 4, true), (a.Hp, a.Damage, a.Alive));
+        Assert.True(a.InvulnerableUntil > w.Tick);
+    }
+
+    [Fact]
+    public void Last_ten_seconds_deal_double_damage()
+    {
+        var c = new MatchConfig { DurationSeconds = 30 };
+        var s = 28 * 30 - Rules.FinaleTicks;
+        var w = Empty(2, c, Everywhere(s - 60, s - 59), Everywhere(s, s + 1));
+        while (w.Tick < s) w.Step();
+        Assert.Equal(1, w.Actors[0].Damage);
+        w.Step();
+        Assert.Equal(3, w.Actors[0].Damage);
+    }
+
+    [Fact] // RULE-03
+    public void All_zero_tie_is_random_uniform_and_reproducible()
+    {
+        var wins = new int[5];
+        for (var i = 0; i < 2000; i++)
+        {
+            string Run()
+            {
+                var w = new World(new() { DurationSeconds = 30 }, Ids(5), SeedOf(i), []);
+                while (!w.Finished) w.Step();
+                Assert.All(w.Ranking(), x => Assert.True(x.Tied));
+                return w.Ranking()[0].Id;
+            }
+            var id = Run();
+            if (i < 20) Assert.Equal(id, Run());
+            wins[Array.IndexOf(Ids(5), id)]++;
+        }
+        Assert.True(wins.Sum(x => (x - 400) * (x - 400) / 400.0) < 18.5, string.Join(",", wins)); // χ² 자유도 4, p=0.001
+    }
+
+    [Fact]
+    public void Same_seed_and_version_reproduces_the_match()
+    {
+        string Run()
+        {
+            var w = new World(new(), Ids(20), Seed);
+            while (!w.Finished) w.Step();
+            return string.Join("|", w.Actors.Select(a => $"{a.X:R},{a.Y:R},{a.Damage}"));
+        }
+        Assert.Equal(Run(), Run());
+    }
+
+    [Fact] // PHY-01
+    public void Diagonal_speed_equals_straight_speed_and_dash_obeys_cooldown()
+    {
+        var w = Empty(2);
+        Place(w, 0, 100, 100); Place(w, 1, 600, 400);
+        w.SetInput(0, 1, 1, false);
+        w.Step();
+        var a = w.Actors[0];
+        Assert.Equal(Rules.Speed, Math.Sqrt(a.Vx * a.Vx + a.Vy * a.Vy), 6);
+        var dashing = 0;
+        for (var i = 0; i < Rules.DashCooldown; i++)
+        {
+            w.SetInput(0, i / 10 % 2 == 0 ? 1 : -1, 0, true);
+            w.Step();
+            if (Math.Abs(a.Vx) > Rules.Speed + 1) dashing++;
+        }
+        Assert.Equal(Rules.DashTicks, dashing);
+    }
+
+    [Fact] // PHY-02
+    public void Fifty_actors_in_one_point_stay_finite_and_inside_with_limited_push()
+    {
+        var w = Empty(50, new() { Collision = CollisionMode.Strong }, new Hazard { Id = 1, Kind = HazardKind.Gust, Warn = 90, Start = 91, End = 900, Fx = 70 });
+        for (var i = 0; i < 50; i++) Place(w, i, w.W - 12, 12);
+        for (var t = 0; t < 300; t++)
+        {
+            var before = w.Actors.Select(a => (a.X, a.Y)).ToArray();
+            w.Step();
+            foreach (var a in w.Actors)
+            {
+                Assert.True(double.IsFinite(a.X) && double.IsFinite(a.Y));
+                Assert.InRange(a.X, 12, w.W - 12);
+                Assert.InRange(a.Y, 12, w.H - 12);
+                Assert.True(a.PushedRecently <= 12 + 1e-6);
+                var d = Math.Sqrt(Math.Pow(a.X - before[a.Index].X, 2) + Math.Pow(a.Y - before[a.Index].Y, 2));
+                Assert.True(d <= 4 + 70 * Rules.Dt + 1e-6);
+            }
+        }
+        Assert.All(w.Actors, a => Assert.Equal(0, a.Damage));
+    }
+
+    [Fact] // PHY-03
+    public void Player_trapped_in_a_corner_escapes()
+    {
+        var w = Empty(4, new() { Collision = CollisionMode.Strong });
+        Place(w, 0, 12, 12); Place(w, 1, 36, 12); Place(w, 2, 12, 36); Place(w, 3, 30, 30);
+        for (var t = 0; t < 90; t++)
+        {
+            w.SetInput(0, 1, 1, false);
+            w.SetInput(1, -1, 0, false); w.SetInput(2, 0, -1, false); w.SetInput(3, -1, -1, false);
+            w.Step();
+        }
+        Assert.True(w.Actors[0].X > 60 && w.Actors[0].Y > 60, $"{w.Actors[0].X},{w.Actors[0].Y}");
+    }
+
+    [Theory] // PHY-04
+    [InlineData(CollisionMode.None)] [InlineData(CollisionMode.Weak)] [InlineData(CollisionMode.Normal)] [InlineData(CollisionMode.Strong)]
+    public void Dashing_into_someone_never_hurts_and_push_is_symmetric(CollisionMode mode)
+    {
+        var w = Empty(2, new() { Collision = mode });
+        Place(w, 0, 300, 200); Place(w, 1, 340, 200);
+        for (var t = 0; t < 10; t++) { w.SetInput(0, 1, 0, true); w.SetInput(1, -1, 0, true); w.Step(); }
+        Assert.All(w.Actors, a => Assert.Equal(0, a.Damage));
+        Assert.Equal(640, w.Actors[0].X + w.Actors[1].X, 6);
+    }
+
+    [Fact] // DIS-01
+    public void Warning_is_harmless_and_hitbox_matches_shape()
+    {
+        var h = new Hazard { Id = 1, Kind = HazardKind.Meteor, Warn = 100, Start = 136, End = 144, X = 200, Y = 200, R = 50 };
+        Assert.False(h.Hits(200, 200, 135));
+        Assert.True(h.Hits(200, 200, 136));
+        Assert.True(h.Hits(200, 200, 143));
+        Assert.False(h.Hits(200, 200, 144));
+        Assert.True(h.Hits(259, 200, 136));
+        Assert.False(h.Hits(261, 200, 136));
+        var f = new Hazard { Id = 2, Kind = HazardKind.Floor, Warn = 0, Start = 0, End = 9, MapW = 720, MapH = 480, Cells = [10] }; // (1,1)칸
+        Assert.True(f.Hits(120, 120, 0));
+        Assert.True(f.Hits(75, 120, 0));
+        Assert.False(f.Hits(69, 120, 0));
+        Assert.Equal(-40, f.Distance(120, 120, 0));
+    }
+
+    [Fact] // DIS-02
+    public void Thousand_seeds_respect_limits()
+    {
+        int[] sizes = [2, 10, 12, 13, 30, 31, 50];
+        Parallel.For(0, 1000, i =>
+        {
+            var n = sizes[i % sizes.Length];
+            var cfg = new MatchConfig { DurationSeconds = 30 + 15 * (i % 3), Difficulty = (Difficulty)(i / 3 % 3), Luck = i % 101 };
+            var list = DisasterScheduler.Create(new Rng(SeedOf(i), "hazard"), cfg, n);
+            var (w, h) = Rules.MapSize(n);
+            Assert.True(list.Count > 5);
+            foreach (var x in list)
+            {
+                Assert.True(x.Start - x.Warn >= 21, "예고 0.7초 이상");
+                Assert.True(x.End > x.Start && x.End <= (cfg.DurationSeconds - 2) * 30 && x.Warn >= 90);
+            }
+            var hard = cfg.Difficulty == Difficulty.Hard;
+            foreach (var t in list.Where(x => x.Damages && x.Kind != HazardKind.Flood).Select(x => x.Warn).Distinct())
+            {
+                var (safe, escape) = DisasterScheduler.Measure(list, w, h, t);
+                Assert.True(safe >= (hard ? DisasterScheduler.MinSafeAreaHard : DisasterScheduler.MinSafeArea), $"seed {i} t {t} safe {safe}");
+                Assert.True(escape >= (hard ? DisasterScheduler.MinEscapeHard : DisasterScheduler.MinEscape), $"seed {i} t {t} escape {escape}");
+            }
+        });
+    }
+
+    [Fact] // DIS-03
+    public void Hazards_do_not_depend_on_who_plays_or_how()
+    {
+        string Run(string prefix, bool human)
+        {
+            var w = new World(new(), [.. Ids(10).Select(x => prefix + x)], Seed);
+            if (human) w.SetController(3, Controller.Human);
+            var log = new HashSet<string>();
+            while (!w.Finished)
+            {
+                if (human) w.SetInput(3, 1, 0, true);
+                w.Step();
+                foreach (var h in w.Visible) log.Add($"{h.Id}{h.Kind}{h.Warn}{h.X:R}{h.Y:R}");
+            }
+            return string.Join("\n", log);
+        }
+        Assert.Equal(Run("a", false), Run("b", true));
+    }
+
+    [Fact] // AI-01
+    public void Ai_ignores_hazards_that_are_not_public_yet()
+    {
+        var early = Everywhere(200, 201) with { R = 60, X = 300, Y = 200, Warn = 160 };
+        string Run(params Hazard[] future)
+        {
+            var w = new World(new(), Ids(6), Seed, [early, .. future]);
+            while (w.Tick < 400) w.Step();
+            return string.Join("|", w.Actors.Select(a => $"{a.X:R},{a.Y:R}"));
+        }
+        Assert.Equal(Run(), Run(Everywhere(500, 520) with { Warn = 400, Id = 9 }));
+    }
+
+    [Fact] // AI-02
+    public void Handover_keeps_state_and_clears_input()
+    {
+        var w = Empty(2);
+        Place(w, 0, 100, 100); Place(w, 1, 600, 400);
+        w.SetInput(0, 1, 0, true);
+        w.Step();
+        var a = w.Actors[0];
+        var (x, cd) = (a.X, a.DashReady);
+        w.SetController(0, Controller.Ai);
+        w.SetInput(0, 1, 0, true);
+        w.SetController(0, Controller.Human);
+        Assert.Equal((x, cd), (a.X, a.DashReady));
+        for (var i = 0; i < 10; i++) w.Step();
+        x = a.X;
+        w.Step();
+        Assert.Equal(x, a.X);
+    }
+
+    [Fact]
+    public void Better_ai_takes_less_damage()
+    {
+        double Avg(AiLevel l) => Enumerable.Range(0, 40).AsParallel().Average(i =>
+        {
+            var w = new World(new() { Ai = l }, Ids(10), SeedOf(i));
+            while (!w.Finished) w.Step();
+            return w.Actors.Average(a => a.Damage);
+        });
+        double n = Avg(AiLevel.Novice), m = Avg(AiLevel.Normal), e = Avg(AiLevel.Expert);
+        Assert.True(n > m && m > e, $"{n:0.00} {m:0.00} {e:0.00}");
+    }
+}
