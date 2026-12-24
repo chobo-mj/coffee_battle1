@@ -28,12 +28,12 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
       box.append(skipper);
       play("drum");
       const pool = r.ranking.slice(0, Math.max(losers.length + 3, 6));
-      for (let i = 0, delay = 60; i < 26 && !skip; i++, delay *= 1.09) {
+      for (let i = 0, delay = 60; i < 20 && !skip; i++, delay *= 1.09) {
         stage.replaceChildren(badge(pool[i % pool.length], "a"));
         stage.firstChild.classList.add("still");
         await wait(delay);
       }
-      if (!skip) { stage.replaceChildren(el("div", "winner", "?")); await wait(500); }
+      if (!skip) { stage.replaceChildren(el("div", "winner", "?")); await wait(800); }   // 이때 큰북이 크게 한 번 울린다
       skipper.remove();
     }
     const mine = losers.some(x => x.id === myId);

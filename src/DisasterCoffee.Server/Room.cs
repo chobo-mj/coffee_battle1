@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using DisasterCoffee.Core;
 
 namespace DisasterCoffee.Server;
@@ -290,11 +292,15 @@ public sealed class Room(Storage storage)
 
     void Save() => storage.Save(new(1, config, [.. slots.Select(s => new Profile(s.Id, s.Name, s.Enabled))]));
 
-    public string? SetConfig(MatchConfig next)
+    /// <summary>보낸 항목만 바꾼다. 전체를 받으면 연달아 누른 변경이 서로를 되돌린다.</summary>
+    public string? SetConfig(JsonElement change)
     {
         lock (gate)
         {
             if (Phase == Phase.Playing) return "경기 중에는 설정을 바꿀 수 없어요.";
+            var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
+            foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
+            var next = merged.Deserialize<MatchConfig>(Json.Options)!;
             if (next.Validate(50) is { } error) return error;
             if (next == config) return null;
             config = next;

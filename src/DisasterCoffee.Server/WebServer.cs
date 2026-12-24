@@ -251,7 +251,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             case "edit":
                 bool? enabled = m.TryGetProperty("enabled", out var e) ? e.GetBoolean() : null;
                 return room.EditPlayer(Text(m, "id") ?? "", Text(m, "name"), enabled, m.TryGetProperty("remove", out _), m.TryGetProperty("newCode", out _));
-            case "config": return room.SetConfig(m.GetProperty("config").Deserialize<MatchConfig>(Json.Options)!);
+            case "config": return room.SetConfig(m.GetProperty("config"));
             case "start": return room.Start();
             case "abort": return room.Abort("방장이 중단해 무효");
             case "lobby": room.BackToLobby(); return null;

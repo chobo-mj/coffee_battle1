@@ -152,6 +152,16 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(WebSocketCloseStatus.NormalClosure, b.Closed);
     }
 
+    [Fact] // 연달아 바꾼 설정이 서로를 되돌리지 않는다.
+    public async Task Quick_setting_changes_are_merged()
+    {
+        var (h, _, _) = await Roster(3);
+        await h.Send(new { type = "config", config = new { durationSeconds = 30 } });
+        await h.Send(new { type = "config", config = new { difficulty = "Hard" } });
+        var state = await h.Wait("host", m => m.GetProperty("config").GetProperty("difficulty").GetString() == "Hard");
+        Assert.Equal(30, state!.Value.GetProperty("config").GetProperty("durationSeconds").GetInt32());
+    }
+
     [Fact] // NET-02
     public async Task Players_cannot_use_host_powers_or_foreign_origin()
     {
@@ -241,7 +251,7 @@ public sealed class ServerTests : IAsyncLifetime
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await h.Send(new { type = "start" });
         var start = (await h.Wait("start"))!.Value;
-        Assert.NotNull(room.SetConfig(new()));
+        Assert.NotNull(room.SetConfig(JsonSerializer.SerializeToElement(new { luck = 10 })));
         var r = (await h.Wait("result", null, 32000))!.Value;
         Assert.True(clock.Elapsed.TotalSeconds < 30, $"{clock.Elapsed}");
         Assert.Equal(2, r.GetProperty("ranking").EnumerateArray().Count(x => x.GetProperty("penalty").GetBoolean()));

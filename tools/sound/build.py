@@ -28,7 +28,9 @@ SFX = {
     "beep": [(I + "impactWood_heavy_000", 0, 0, 1.2, .4), (O + "drum-1", 0, 0, 1.2, .4)],
     "go": [(O + "steam_whistle-1", 0, -2, 1.2, 1.4), (O + "car_horn-1", .05, 0, 1, .5), (O + "bicycle_horn-1", .35, 2, 1.1, .7), (O + "applause-1", .2, 4, 1, 2.2), (O + "laugh-2", .5, 0, 1.15, 1.8)],
     "alarm": [(O + "siren-1", 0, 0, 1.1, 2.2), (O + "steam_whistle-2", .2, -8, 1, 1.5)],
-    "drum": [(O + "drumroll-1", i * 1.35, i * 2.5 - 7, 1 + i * .04, 1.6) for i in range(4)] + [(O + "clang-2", 5.45, 4, 1, 1.2)],
+    # 큰북이 둥… 둥… 하며 천천히 조여 오다가 마지막에 크게 한 번 울린다.
+    "drum": [x for i, at in enumerate((0, .9, 1.65, 2.25, 2.7)) for x in ((O + "drum-3", at, i * 1.5 - 6, 1, .8), (O + "ground_slam-1", at, i * 1.5 - 15, .7, .6))]
+            + [(O + "drum-4", 3.15, 4, 1, .8), (O + "drum-3", 3.15, 3, .8, 1), (O + "ground_slam-1", 3.15, -3, .6, .8), (S + "lowFrequency_explosion_000", 3.15, 0, 1, 2)],
     "win": [("music-jingles/jingles_SAX07", 0, 3, 1, 1.8), (O + "applause-1", .1, 2, 1, 6), (O + "laugh-1", .9, 3, 1, 1.9), (O + "laugh-2", 2, 3, 1.1, 2.2),
             (O + "bicycle_horn-1", .6, 0, 1, .8), (O + "bicycle_horn-1", 1.5, 0, 1.3, .8), (O + "steam_whistle-1", 2.4, -6, 1.3, 1.2)],
 }

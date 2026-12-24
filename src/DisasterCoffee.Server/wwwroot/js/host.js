@@ -56,7 +56,7 @@ const net = new Net({
 });
 function closeResult() { resultBox?.remove(); resultBox = null; }
 
-function setConfig(change) { net.send({ type: "config", config: { ...state.config, ...change } }); }
+function setConfig(change) { net.send({ type: "config", config: change }); }
 
 function buildSettings() {
   const root = $("settings"), stepper = el("div", "field");
