@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using DisasterCoffee.Core;
 
-// 사용법: Runner sim [판수=200] | Runner load <url> [초대코드 파일] ...
 if (args is ["sim", ..]) return Simulation.Run(args.Length > 1 ? int.Parse(args[1]) : 200);
-Console.Error.WriteLine("Runner sim [판수]");
+if (args is ["load", var url, ..]) return await Load.Run(url, Arg(2, 50), Arg(3, 30), Arg(4, 2));
+Console.Error.WriteLine("Runner sim [판수=200]\nRunner load <방장 주소(#키 포함)> [참가자=50] [초=30] [판수=2]");
 return 1;
+
+int Arg(int i, int fallback) => args.Length > i ? int.Parse(args[i]) : fallback;
 
 static class Simulation
 {

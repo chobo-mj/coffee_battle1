@@ -93,6 +93,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "DisasterCoffee": {
+        "type": "Project",
+        "dependencies": {
+          "DisasterCoffee.Core": "[1.0.0, )"
+        }
+      },
       "disastercoffee.core": {
         "type": "Project"
       }
