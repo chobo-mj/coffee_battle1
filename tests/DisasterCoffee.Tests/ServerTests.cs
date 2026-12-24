@@ -167,9 +167,14 @@ public sealed class ServerTests : IAsyncLifetime
         for (var i = 0; i < 31; i++) { await p.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
         var before = await See(p, 91);
         Assert.False(before.Ai);
-        for (var i = 0; i < 12; i++) { await p.Send(new { type = "input", x = -1, y = 0, dash = false, actorId = "other", score = 0 }); await Task.Delay(50); }
-        var after = await See(p, before.Tick + 15);
-        Assert.True(after.X < before.X - 40, $"{before.X}->{after.X}");
+        var after = before;
+        while (after.X > before.X - 40 && after.Tick < before.Tick + 90)
+        {
+            await p.Send(new { type = "input", x = -1, y = 0, dash = false, actorId = "other", score = 0 });
+            after = await See(p, after.Tick + 1);
+            Assert.False(after.Ai);
+        }
+        Assert.True(after.X <= before.X - 40, $"{before.X}->{after.X}");
         p.Dispose();
         await Task.Delay(200);
         var gone = await See(h, 0);

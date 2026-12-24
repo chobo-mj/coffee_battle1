@@ -36,7 +36,7 @@ export class Net {
     ws.onclose = () => {
       if (this.ws !== ws || this.stopped) return;
       this.rtt = -1;
-      this.on.online?.(false, this.ended ? "방장이 서버를 종료했어요." : "연결이 끊겨 자동 플레이로 넘어갔어요. 다시 연결하는 중…");
+      this.on.online?.(false, this.ended ? "방장이 서버를 종료했어요." : "연결이 끊겼어요. 다시 연결하는 중… (경기 중에는 자동 플레이가 대신해요)");
       const wait = [250, 500, 1000, 2000][Math.min(this.tries++, 3)] + Math.random() * 200;
       setTimeout(() => this.ws === ws && this.connect(this.credentials), wait);
     };
