@@ -333,17 +333,23 @@ public sealed class World
         a.InvulnerableUntil = a.GhostUntil = Tick + Rules.RespawnInvulnerable;
     }
 
-    /// <summary>누적 피해 내림차순. 동점은 전용 난수로 섞는다. 여러 번 불러도 결과는 하나다.</summary>
-    public IReadOnlyList<RankEntry> Ranking()
+    /// <summary>담당 경계에 걸려 7초 맞추기로 가려야 하는 참가자. 없으면 비어 있다.</summary>
+    public IReadOnlyList<string> TieGroup()
+    {
+        var damages = Actors.Select(a => a.Damage).OrderDescending().ToArray();
+        var k = config.PenaltyCount;
+        return damages[k - 1] != damages[k] ? [] : [.. Actors.Where(a => a.Damage == damages[k]).Select(a => a.Id)];
+    }
+
+    /// <summary>누적 피해 내림차순. 담당 경계의 동점은 7초 맞추기 결과로, 그래도 같으면 전용 난수로 가른다. 여러 번 불러도 결과는 하나다.</summary>
+    public IReadOnlyList<RankEntry> Ranking(TieBreak? tie = null)
     {
         if (!Finished) throw new InvalidOperationException("아직 경기 중");
         if (ranking != null) return ranking;
         var order = Actors.ToList();
         tieRng.Shuffle(order);
-        order = [.. order.OrderByDescending(a => a.Damage)];
-        var k = config.PenaltyCount;
-        // 담당 경계에 걸린 동점만 추첨으로 갈린 것이다.
-        var boundary = order[k - 1].Damage == order[k].Damage ? order[k].Damage : -1;
-        return ranking = [.. order.Select((a, i) => new RankEntry(a.Id, a.Damage, i < k, a.Damage == boundary, a.Causes, a.Handovers))];
+        var tied = TieGroup();
+        order = [.. order.OrderByDescending(a => a.Damage).ThenByDescending(a => tie != null && tied.Contains(a.Id) ? tie.Miss(a.Id) : 0)];
+        return ranking = [.. order.Select((a, i) => new RankEntry(a.Id, a.Damage, i < config.PenaltyCount, tied.Contains(a.Id), a.Causes, a.Handovers))];
     }
 }

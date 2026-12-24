@@ -52,6 +52,7 @@ static class Load
         long bytes = 0, largest = 0;
         var gaps = new List<double>();
         var results = 0;
+        var tied = false;
         var gate = new object();
         using var stop = new CancellationTokenSource();
         var bots = codes.Select(async (code, index) =>
@@ -87,6 +88,15 @@ static class Load
                         last = now;
                     }
                     else if (type == WebSocketMessageType.Close) return;
+                    else if (buffer.AsSpan(0, n).IndexOf("\"type\":\"tiebreak\""u8) >= 0)
+                    {
+                        // 동점이면 7초 근처에서 누른다. 이 봇은 자동 인계되지 않도록 입력을 계속 보내고 있다.
+                        tied = true;
+                        last = 0;
+                        var wait = JsonDocument.Parse(buffer.AsMemory(0, n)).RootElement.GetProperty("startIn").GetInt32();
+                        var ms = random.Next(6000, 8000);
+                        _ = Task.Delay(wait + ms).ContinueWith(_ => ws.SendAsync(Json(new { type = "stop", ms }), WebSocketMessageType.Text, true, default));
+                    }
                     else if (buffer.AsSpan(0, n).IndexOf("\"type\":\"result\""u8) >= 0) { Interlocked.Increment(ref results); last = 0; }
                 }
             }
@@ -111,7 +121,8 @@ static class Load
         Console.WriteLine($"전송량 {sent * 8 / clock.Elapsed.TotalSeconds / 1e6:0.0} Mbps, 최대 스냅샷 {largest} B");
         Console.WriteLine($"스냅샷 간격 P50 {P(.5):0.0} / P95 {P(.95):0.0} / P99 {P(.99):0.0} / 최대 {P(1):0.0} ms");
         Console.WriteLine($"결과 수신 {results}/{codes.Count * rounds}, 시작→결과 최대 {late:0.00}초 (제한 {seconds}초)");
+        if (tied) Console.WriteLine("동점이 나와 7초 맞추기를 했다(제한에 16초를 더함)");
         await stop.CancelAsync();
-        return results == codes.Count * rounds && late <= seconds ? 0 : 1;
+        return results == codes.Count * rounds && late <= seconds + (tied ? 16 : 0) ? 0 : 1;
     }
 }

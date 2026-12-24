@@ -242,6 +242,52 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("무효", r.GetProperty("voidReason").GetString());
     }
 
+    [Fact] // 동점이면 7초 맞추기로 가른다. 누른 시각은 서버가 확인하고, 자동 자리는 AI가 누른다.
+    public async Task Tie_is_settled_by_the_seven_second_game()
+    {
+        var (h, codes, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { durationSeconds = 30, difficulty = "Easy", ai = "Expert" } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("ai").GetString() == "Expert");
+        // 전원 자동이면 경기가 시드만으로 정해지므로, 셋 다 동점이 되는 시드를 미리 찾는다.
+        var cfg = new MatchConfig { DurationSeconds = 30, Difficulty = Difficulty.Easy, Ai = AiLevel.Expert };
+        for (var n = 0; ; n++)
+        {
+            var seed = new byte[32];
+            BitConverter.TryWriteBytes(seed, n);
+            var w = new World(cfg, ids, seed);
+            while (!w.Finished) w.Step();
+            if (w.TieGroup().Count < 3) continue;
+            room.NewSeed = () => seed;
+            break;
+        }
+        using var a = await Join(codes[0]);
+        using var b = await Join(codes[1]);
+        foreach (var x in new[] { a, b }) { await x.Wait("welcome"); await x.Send(new { type = "auto", on = true }); }
+        await h.Wait("lobby", m => m.GetProperty("slots").EnumerateArray().Count(s => s.GetProperty("auto").GetBoolean()) == 2);
+        await h.Send(new { type = "start" });
+        var t = (await a.Wait("tiebreak", null, 32000))!.Value;
+        var began = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(3, t.GetProperty("players").GetArrayLength());
+        Assert.Equal(1, t.GetProperty("penalty").GetInt32());
+        var wait = t.GetProperty("startIn").GetInt32();
+        foreach (var x in new[] { a, b }) await x.Send(new { type = "auto", on = false });
+        async Task At(int ms) { while (began.ElapsedMilliseconds < wait + ms) { foreach (var x in new[] { a, b }) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(Math.Clamp((int)(wait + ms - began.ElapsedMilliseconds), 1, 100)); } }
+        await At(300);
+        await b.Send(new { type = "stop", ms = 300 });     // 시작 직후의 실수는 무시된다
+        await At(5000);
+        await b.Send(new { type = "stop", ms = 7000 });    // 아직 5초인데 7초라고 우겨도 통하지 않는다
+        await At(7050);
+        await a.Send(new { type = "stop", ms = 7001 });    // 지연 범위 안이면 본인 화면의 값을 인정한다
+        await a.Send(new { type = "stop", ms = 7000 });    // 두 번째부터는 무시한다
+        Assert.Equal(7001, (await a.Wait("stopped", m => m.GetProperty("id").GetString() == ids[0]))!.Value.GetProperty("ms").GetInt32());
+        Assert.False((await b.Wait("stopped", m => m.GetProperty("id").GetString() == ids[0]))!.Value.TryGetProperty("ms", out _));
+        var r = (await h.Wait("result", null, 8000))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
+        Assert.Equal(ids[1], r[0].GetProperty("id").GetString());
+        Assert.InRange(r[0].GetProperty("stopMs").GetInt32(), 4900, 5500);
+        Assert.Equal([true, false, false], r.Select(x => x.GetProperty("penalty").GetBoolean()));
+        Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
+    }
+
     [Fact] // NET-05, RULE-04, STORE-01
     public async Task Full_match_result_is_verifiable_saved_and_resent()
     {
@@ -252,8 +298,7 @@ public sealed class ServerTests : IAsyncLifetime
         await h.Send(new { type = "start" });
         var start = (await h.Wait("start"))!.Value;
         Assert.NotNull(room.SetConfig(JsonSerializer.SerializeToElement(new { luck = 10 })));
-        var r = (await h.Wait("result", null, 32000))!.Value;
-        Assert.True(clock.Elapsed.TotalSeconds < 30, $"{clock.Elapsed}");
+        var r = (await h.Wait("result", null, 50000))!.Value;
         Assert.Equal(2, r.GetProperty("ranking").EnumerateArray().Count(x => x.GetProperty("penalty").GetBoolean()));
         var cfg = new MatchConfig { DurationSeconds = 30, PenaltyCount = 2, Difficulty = Difficulty.Hard };
         var seed = Convert.FromHexString(r.GetProperty("seed").GetString()!);
@@ -261,7 +306,10 @@ public sealed class ServerTests : IAsyncLifetime
         // 전원 AI 경기이므로 공개된 시드로 다시 돌리면 결과가 같아야 한다.
         var replay = new World(cfg, ids, seed);
         while (!replay.Finished) replay.Step();
-        Assert.Equal(replay.Ranking().Select(x => x.Id), r.GetProperty("ranking").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
+        var tie = new TieBreak(replay.TieGroup(), seed, cfg.Ai);
+        for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, TieBreak.TargetMs + 150);
+        Assert.True(clock.Elapsed.TotalSeconds < (tie.Ids.Count > 0 ? 44 : 30), $"{clock.Elapsed}");
+        Assert.Equal(replay.Ranking(tie).Select(x => x.Id), r.GetProperty("ranking").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
 
         using var late = await Join(codes[0]);
         Assert.Equal(r.GetProperty("roundId").GetString(), (await late.Wait("result"))!.Value.GetProperty("roundId").GetString());

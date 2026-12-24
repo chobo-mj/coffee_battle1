@@ -19,12 +19,15 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | C→S ready | ready | 경기 중이 아닐 때 자기 자리만 |
 | C→S input | x, y(-1..1), dash | 경기 중 자기 캐릭터만, 벡터 정규화 |
 | C→S auto | on | 본인 자동/직접 전환 |
+| C→S stop | ms | 7초 맞추기에서 자기 타이머 정지. 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |
 | C→S ping | t, rtt | pong으로 RTT 추정 |
 | S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송 |
 | S→C lobby | phase, slots, config | 변경 시 |
 | S→C start | roundId, commit, config, w, h, startTick, endTick, actors | 경기 시작 또는 재접속 |
 | S→C hazards | list | 예고가 시작된 재난의 전체 도형. 이후 움직임은 양쪽이 같은 식으로 계산 |
 | S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 벌점, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
+| S→C tiebreak | startIn, target, limit, ignore, penalty, players | 담당 경계 동점일 때, 재접속 시 재전송 |
+| S→C stopped | id, ms(본인에게만) | 누군가 멈췄을 때 |
 | S→C result | ranking, seed, commit, configHash, voidReason | 확정 결과 하나, 재접속 시 재전송 |
 | S→C error/pong/closed | code 또는 t | 토큰/스택 미표시 |
 

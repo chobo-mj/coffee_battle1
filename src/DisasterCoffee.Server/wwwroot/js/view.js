@@ -527,7 +527,7 @@ export class GameView {
     }
     const risk = mine && mine.damage > 0 && mine.damage >= cut;
     this.alert.hidden = !risk;
-    if (risk) setText(this.alert, rows.filter(r => r.damage === mine.damage).length > 1 && rows[k]?.damage === cut ? "동점이에요! 이대로면 추첨" : "지금 끝나면 커피 담당!");
+    if (risk) setText(this.alert, rows.filter(r => r.damage === mine.damage).length > 1 && rows[k]?.damage === cut ? "동점이에요! 이대로면 7초 대결" : "지금 끝나면 커피 담당!");
     this.edge.classList.toggle("beat", !!(risk || (final && this.me >= 0)));
   }
 }

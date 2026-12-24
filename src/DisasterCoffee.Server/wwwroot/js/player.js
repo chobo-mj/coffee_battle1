@@ -1,6 +1,7 @@
 import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
+import { showTiebreak } from "./tiebreak.js";
 import { face } from "./art.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
@@ -11,7 +12,7 @@ const LABEL = {
   collision: { None: "없음", Weak: "약함", Normal: "보통", Strong: "강함" },
   ai: { Novice: "초급", Normal: "보통", Expert: "고급" },
 };
-let me = null, lobby = null, inMatch = false, resultBox = null;
+let me = null, lobby = null, inMatch = false, resultBox = null, tie = null;
 
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }) });
 const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
@@ -27,7 +28,7 @@ const net = new Net({
   refused(code, text) {
     sessionStorage.removeItem("token");
     banner(null);
-    view.stop(); inMatch = false;
+    view.stop(); inMatch = false; closeTie();
     show("join");
     $("joinError").textContent = text;
   },
@@ -47,20 +48,28 @@ const net = new Net({
   },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
+  tiebreak(m) {
+    release();
+    closeTie();
+    view.stop();
+    tie = showTiebreak($("game"), m, { actors: view.info.actors, myId: me, auto: () => lobby.slots.find(s => s.id === me)?.auto, net });
+  },
+  stopped(m) { tie?.stopped(m); },
   result(m) {
     const drama = inMatch;
     inMatch = false;
-    if (m.voidReason) { view.stop(); show("lobby"); banner(`${m.voidReason}: 당첨자 없음`); setTimeout(() => banner(null), 5000); return; }
+    if (m.voidReason) { closeTie(); view.stop(); show("lobby"); banner(`${m.voidReason}: 당첨자 없음`); setTimeout(() => banner(null), 5000); return; }
     show("game");
     const back = document.createElement("button");
     back.textContent = "대기실로";
     back.onclick = () => { closeResult(); show("lobby"); };
     // 마지막 순간을 보여준 뒤 연출을 시작한다.
-    setTimeout(() => { if (inMatch) return; view.stop(); resultBox = showResult($("game"), m, { myId: me, drama, calm: view.calm, buttons: [back] }); }, drama ? 700 : 0);
+    setTimeout(() => { if (inMatch) return; view.stop(); closeTie(); resultBox = showResult($("game"), m, { myId: me, drama, calm: view.calm, buttons: [back] }); }, drama ? 700 : 0);
   },
 });
 
-function closeResult() { resultBox?.remove(); resultBox = null; }
+function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
+function closeTie() { tie?.close(); tie = null; }
 
 function renderLobby() {
   if (!lobby) return;
@@ -103,7 +112,7 @@ $("joinForm").onsubmit = e => {
 };
 setInterval(() => { $("net").textContent = net.rtt >= 0 ? `연결 좋음 ${net.rtt}ms` : "연결 확인 중"; }, 1000);
 
-const release = captureKeys(net, () => inMatch && me !== null);
+const release = captureKeys(net, () => inMatch && !tie && me !== null);
 
 // 개인 링크나 관전 링크(#코드), 또는 이전 접속 정보가 있으면 바로 들어간다.
 const code = location.hash.slice(1), token = sessionStorage.getItem("token");

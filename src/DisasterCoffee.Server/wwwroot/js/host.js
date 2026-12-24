@@ -1,6 +1,7 @@
 import { Net } from "./net.js";
 import { GameView } from "./view.js";
 import { showResult } from "./result.js";
+import { showTiebreak } from "./tiebreak.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
@@ -13,7 +14,7 @@ const FIELDS = [
   ["collision", "캐릭터 충돌", [["None", "없음"], ["Weak", "약함"], ["Normal", "보통"], ["Strong", "강함"]]],
   ["ai", "자동 플레이 실력", [["Novice", "초급"], ["Normal", "보통"], ["Expert", "고급"]]],
 ];
-let state = null, inMatch = false, resultBox = null, noticeTimer;
+let state = null, inMatch = false, resultBox = null, tie = null, noticeTimer;
 
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
@@ -43,18 +44,26 @@ const net = new Net({
   start(m) { closeResult(); inMatch = true; view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto); show("game"); document.activeElement?.blur(); release(); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
+  tiebreak(m) {
+    release();
+    closeTie();
+    view.stop();
+    tie = showTiebreak($("game"), m, { actors: view.info.actors, myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net });
+  },
+  stopped(m) { tie?.stopped(m); },
   result(m) {
     const drama = inMatch;
     inMatch = false;
-    if (m.voidReason) { view.stop(); show("room"); banner(`${m.voidReason}: 당첨자 없음`, 5000); return; }
+    if (m.voidReason) { closeTie(); view.stop(); show("room"); banner(`${m.voidReason}: 당첨자 없음`, 5000); return; }
     const again = el("button", "", "한 판 더"), back = el("button", "ghost", "대기실로");
     again.onclick = () => net.send({ type: "start" });
     back.onclick = () => { closeResult(); show("room"); net.send({ type: "lobby" }); };
     show("game");
-    setTimeout(() => { if (inMatch) return; view.stop(); resultBox = showResult($("game"), m, { myId: state.me, drama, calm: view.calm, buttons: [again, back] }); }, drama ? 700 : 0);
+    setTimeout(() => { if (inMatch) return; view.stop(); closeTie(); resultBox = showResult($("game"), m, { myId: state.me, drama, calm: view.calm, buttons: [again, back] }); }, drama ? 700 : 0);
   },
 });
-function closeResult() { resultBox?.remove(); resultBox = null; }
+function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
+function closeTie() { tie?.close(); tie = null; }
 
 function setConfig(change) { net.send({ type: "config", config: change }); }
 
@@ -152,7 +161,7 @@ $("reset").onclick = () => setConfig(DEFAULTS);
 $("clearHistory").onclick = () => { if (confirm("이 PC에 저장된 기록을 모두 지울까요?")) net.send({ type: "clearHistory" }); };
 $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속이 끊겨요. 끌까요?")) net.send({ type: "shutdown" }); };
 
-const release = captureKeys(net, () => inMatch && !!state?.me);
+const release = captureKeys(net, () => inMatch && !tie && !!state?.me);
 
 const key = location.hash.slice(1) || sessionStorage.getItem("hostKey");
 if (key) { sessionStorage.setItem("hostKey", key); history.replaceState(null, "", "/host"); net.connect({ hostKey: key }); }

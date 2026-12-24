@@ -130,6 +130,19 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .ranks li { break-inside: avoid; display: flex; gap: 8px; padding: 0 8px; border-radius: 6px; }
 .ranks li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ranks .danger { background: var(--coral-d); } .ranks .self { outline: 2px solid var(--gold); }
+.tiebreak { background: rgba(42, 23, 17, .93); cursor: pointer; }
+.tiebreak p { margin: 0; font-size: 20px; }
+.tiebreak .clock { font-size: clamp(90px, 17vw, 220px); line-height: 1.1; color: var(--gold); display: flex; }
+.clock span { width: .62em; text-align: center; } .clock .dot { width: .3em; }
+.tiebreak .clock.stopped { color: #8df0b8; }
+.tiebreak .tiehint { font-size: 28px; min-height: 1.5em; }
+.contenders { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; max-width: 960px; max-height: 32vh; overflow: hidden; }
+.contender { display: grid; justify-items: center; border: 3px solid #8a6a58; border-radius: 16px; padding: 6px 14px; font-size: 18px; }
+.contender .face { width: 72px; height: 72px; }
+.contender small { color: #ffdfa8; }
+.contender.self { border-color: var(--gold); }
+.contender.done { background: var(--mint); } .contender.done small { color: #fff; }
+.contenders.many .contender { padding: 2px 8px; font-size: 14px; border-width: 2px; } .contenders.many .face { width: 36px; height: 36px; }
 .proof { font-size: 13px; color: #d9c0ad; max-width: 860px; }
 .proof code { word-break: break-all; user-select: all; }
 .result .row button { font-size: 20px; }

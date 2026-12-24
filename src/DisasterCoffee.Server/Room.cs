@@ -45,9 +45,21 @@ public sealed class Room(Storage storage)
     /// <summary>방장 화면에 보여줄 LAN 공개 상태. 웹 서버 쪽에서 채운다.</summary>
     public Func<object> NetworkInfo { get; set; } = () => new { };
 
+    /// <summary>테스트에서 같은 경기를 다시 만들 때만 바꾼다.</summary>
+    public Func<byte[]> NewSeed { get; set; } = () => RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>동점 안내와 3초 세기를 보여준 뒤 타이머가 흐르기 시작한다.</summary>
+    const int TieLeadMs = 6000;
+    /// <summary>네트워크 지연 보정 한도. 이보다 이른 시각을 보내면 서버 시계 기준으로 자른다.</summary>
+    const int TieLagMs = 300;
+
     sealed record Match(string RoundId, World World, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
     {
         public int Announced;
+        public TieBreak? Tie;
+        public long TieAt;
+        /// <summary>7초 타이머의 현재 값. 시작 전에는 음수다.</summary>
+        public double TieMs => Stopwatch.GetElapsedTime(TieAt).TotalMilliseconds - TieLeadMs;
     }
 
     public Phase Phase { get; private set; }
@@ -212,6 +224,25 @@ public sealed class Room(Storage storage)
         }
     }
 
+    /// <summary>7초 맞추기에서 내 타이머를 멈춘다. 본인 화면의 값을 쓰되 서버 시계로 확인한다.</summary>
+    public void StopTimer(Client client, int ms)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Tie: { } tie } m) return;
+            var i = tie.IndexOf(s.Id);
+            var now = (int)m.TieMs;
+            if (i >= 0 && tie.Stop(i, Math.Clamp(ms, now - TieLagMs, now))) Stopped(tie, i);
+        }
+    }
+
+    /// <summary>멈췄다는 사실만 모두에게 알리고, 기록은 본인에게만 먼저 알린다.</summary>
+    void Stopped(TieBreak tie, int i)
+    {
+        foreach (var c in Everyone())
+            c.Send(new { type = "stopped", id = tie.Ids[i], ms = c.Slot?.Id == tie.Ids[i] ? tie.StopOf(i) : null });
+    }
+
     public void SetAuto(Client client, bool auto)
     {
         lock (gate)
@@ -318,7 +349,7 @@ public sealed class Room(Storage storage)
             var playing = slots.Where(s => s.Enabled).ToArray();
             if (config.Validate(playing.Length) is { } error) return error;
             var ids = playing.Select(s => s.Id).ToArray();
-            var seed = RandomNumberGenerator.GetBytes(32);
+            var seed = NewSeed();
             var roundId = Guid.NewGuid().ToString("N");
             var world = new World(config, ids, seed);
             var now = Stopwatch.GetTimestamp();
@@ -386,6 +417,11 @@ public sealed class Room(Storage storage)
         lock (gate)
         {
             if (match is not { } m) return;
+            if (m.Tie != null)
+            {
+                TieTick(m, m.Tie);
+                return;
+            }
             var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt).TotalSeconds * Rules.Hz);
             if (due - m.World.Tick > 2 * Rules.Hz)
             {
@@ -405,8 +441,30 @@ public sealed class Room(Storage storage)
             }
             var data = Snapshot(m.World);
             foreach (var c in Everyone()) c.SendSnapshot(data);
-            if (m.World.Finished) Finish(null);
+            if (!m.World.Finished) return;
+            if (m.World.TieGroup() is not { Count: > 0 } tied)
+            {
+                Finish(null);
+                return;
+            }
+            m.Tie = new(tied, m.Seed, m.Config.Ai);
+            m.TieAt = Stopwatch.GetTimestamp();
+            foreach (var s in m.Slots) s.LastSeen = m.TieAt;
+            foreach (var c in Everyone()) c.Send(TieState(m, m.Tie, c));
         }
+    }
+
+    void TieTick(Match m, TieBreak tie)
+    {
+        var ms = m.TieMs;
+        for (var i = 0; i < tie.Ids.Count; i++)
+        {
+            var s = Array.Find(m.Slots, s => s.Id == tie.Ids[i])!;
+            var ai = s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
+            if (ai && tie.AiStep(i, ms)) Stopped(tie, i);
+        }
+        // 제한 시간 직전에 누른 값이 지연 때문에 버려지지 않게 조금 더 기다린다.
+        if (tie.Finished(ms - TieLagMs)) Finish(null);
     }
 
     void CheckConnections(Match m)
@@ -430,8 +488,9 @@ public sealed class Room(Storage storage)
         match = null;
         var names = m.Slots.ToDictionary(s => s.Id, s => s.Name);
         var seed = Convert.ToHexStringLower(m.Seed);
-        var ranking = voidReason == null ? m.World.Ranking() : [];
-        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers)).ToList();
+        var ranking = voidReason == null ? m.World.Ranking(m.Tie) : [];
+        int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r))).ToList();
         storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
         Phase = voidReason == null ? Phase.Result : Phase.Lobby;
         object result = new
@@ -445,7 +504,7 @@ public sealed class Room(Storage storage)
             ranking = ranking.Select(r => new
             {
                 r.Id, name = names[r.Id], skin = Array.FindIndex(m.Slots, s => s.Id == r.Id),
-                r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers,
+                r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
             }),
         };
         if (voidReason == null) lastResult = result;
@@ -501,6 +560,17 @@ public sealed class Room(Storage storage)
         actors = m.Slots.Select(s => new { s.Id, s.Name }),
     };
 
+    static object TieState(Match m, TieBreak tie, Client client) => new
+    {
+        type = "tiebreak",
+        startIn = (int)-m.TieMs,
+        target = TieBreak.TargetMs,
+        limit = TieBreak.LimitMs,
+        ignore = TieBreak.IgnoreMs,
+        penalty = m.Config.PenaltyCount - m.World.Actors.Count(a => a.Damage > m.World.Actors.First(x => x.Id == tie.Ids[0]).Damage),
+        players = tie.Ids.Select((id, i) => new { id, stopped = tie.StopOf(i) != null, ms = client.Slot?.Id == id ? tie.StopOf(i) : null }),
+    };
+
     void SendFullSync(Client client)
     {
         client.Send(LobbyState());
@@ -508,6 +578,7 @@ public sealed class Room(Storage storage)
         {
             client.Send(RoundStart(m));
             client.Send(new { type = "hazards", list = m.World.Visible });
+            if (m.Tie != null) client.Send(TieState(m, m.Tie, client));
         }
         else if (lastResult != null) client.Send(lastResult);
     }

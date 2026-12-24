@@ -9,7 +9,7 @@ public enum AiLevel { Novice, Normal, Expert }
 
 public sealed record MatchConfig
 {
-    public const string RulesVersion = "1";
+    public const string RulesVersion = "2";
 
     public int DurationSeconds { get; init; } = 60;
     public int PenaltyCount { get; init; } = 1;

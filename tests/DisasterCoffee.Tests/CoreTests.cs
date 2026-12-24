@@ -282,4 +282,27 @@ public class CoreTests
         double n = Avg(AiLevel.Novice), m = Avg(AiLevel.Normal), e = Avg(AiLevel.Expert);
         Assert.True(n > m && m > e, $"{n:0.00} {m:0.00} {e:0.00}");
     }
+
+    [Fact]
+    public void Seven_second_game_ranks_the_farthest_first()
+    {
+        var seed = new byte[32];
+        var t = new TieBreak(["a", "b", "c", "d"], seed, AiLevel.Normal);
+        Assert.False(t.Stop(0, 999));
+        Assert.True(t.Stop(0, 7003));
+        Assert.False(t.Stop(0, 7000));
+        Assert.True(t.Stop(1, 1000));
+        Assert.False(t.AiStep(2, 6000));
+        Assert.True(t.AiStep(2, 9000));     // 늦게 넘겨받으면 그 시각이 기록된다
+        Assert.False(t.Finished(9999));
+        Assert.True(t.Finished(10000));
+        Assert.Equal([3, 6000, 2000, 7000], new[] { "a", "b", "c", "d" }.Select(t.Miss));
+        for (var n = 0; n < 200; n++)
+        {
+            seed[0] = (byte)n;
+            var ai = new TieBreak(["x"], seed, AiLevel.Expert);
+            Assert.True(ai.AiStep(0, 7200));
+            Assert.InRange(ai.Miss("x"), 0, 200);
+        }
+    }
 }
