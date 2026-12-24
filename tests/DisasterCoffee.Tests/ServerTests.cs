@@ -69,6 +69,8 @@ public sealed class ServerTests : IAsyncLifetime
                 if (m.GetProperty("type").GetString() == type && (match == null || match(m))) return m;
             }
         }
+        /// <summary>서버가 강제로 끊지 않고 닫기 인사를 보냈는가</summary>
+        public WebSocketCloseStatus? Closed => ws.CloseStatus;
         public void Dispose() => ws.Dispose();
     }
 
@@ -139,6 +141,15 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.True(Ai(2));    // 자동을 고른 사람
         Assert.Equal("ROOM_LOCKED", Error(await (await Hello(new { type = "hello", v = 1, name = "지각생" })).Wait("error")));
         await h.Send(new { type = "abort" });
+    }
+
+    [Fact] // 강제로 끊으면 Windows에서 거절 이유가 사라질 수 있다.
+    public async Task Rejection_reason_arrives_before_a_clean_close()
+    {
+        using var b = await Join("ZZZZZZ");
+        Assert.Equal("INVALID_CODE", Error(await b.Wait("error")));
+        Assert.Null(await b.Wait("never"));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, b.Closed);
     }
 
     [Fact] // NET-02

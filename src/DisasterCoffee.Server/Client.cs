@@ -51,7 +51,13 @@ public sealed class Client(WebSocket socket, bool viaLoopback)
         finally
         {
             Close();
-            socket.Abort();
+            // 닫기 인사를 보내 이미 보낸 안내가 상대에게 도착하게 한다. 응답 없는 연결만 강제로 끊는다.
+            try
+            {
+                using var limit = new CancellationTokenSource(SendTimeout);
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, limit.Token);
+            }
+            catch (Exception e) when (e is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException) { socket.Abort(); }
         }
     }
 
