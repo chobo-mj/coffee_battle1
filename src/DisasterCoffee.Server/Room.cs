@@ -11,12 +11,20 @@ namespace DisasterCoffee.Server;
 
 public enum Phase { Lobby, Playing, Result }
 
+/// <summary>캐릭터 종류와 옷 색. 똑같이 고른 사람이 있으면 Prop(머리 장식) 번호로 구분한다. 0은 장식 없음.</summary>
+public sealed record Look(int Skin, int Color, int Prop)
+{
+    /// <summary>art.js의 SKINS, COLORS, PROPS 개수와 같아야 한다.</summary>
+    public const int Skins = 15, Colors = 5, Props = 10;
+}
+
 public sealed class Slot
 {
     public required string Id { get; init; }
     public required string Name { get; set; }
     public required string Code { get; set; }
     public bool Enabled { get; set; } = true;
+    public Look Look { get; set; } = new(0, 0, 0);
     public string? Token { get; set; }
     public Client? Client { get; set; }
     /// <summary>방장에게 보이는 신호일 뿐, 직접 플레이 여부에는 영향을 주지 않는다.</summary>
@@ -101,7 +109,26 @@ public sealed class Room(Storage storage)
         var s = storage.Load();
         if (s.Config.Validate(50) == null) config = s.Config;
         foreach (var p in s.Roster.Take(50))
-            if (NormalizeName(p.Name) is { } name) slots.Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled });
+            if (NormalizeName(p.Name) is { } name) Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled }, p.Skin, p.Color);
+    }
+
+    void Add(Slot slot, int? skin = null, int? color = null)
+    {
+        // 고르지 않았으면 아무도 쓰지 않는 조합을 준다. 최대 50명이고 조합은 75가지라 늘 남는다.
+        var free = Enumerable.Range(0, Look.Skins * Look.Colors).Select(n => (Skin: n % Look.Skins, Color: (n + n / Look.Skins) % Look.Colors))
+            .First(x => !slots.Any(s => (s.Look.Skin, s.Look.Color) == x));
+        slots.Add(slot);
+        if (!Dress(slot, skin ?? -1, color ?? -1)) Dress(slot, free.Skin, free.Color);
+    }
+
+    /// <summary>모습을 바꾼다. 먼저 고른 사람은 그대로 두고, 나중에 똑같이 고른 사람에게 남는 장식을 달아 준다.</summary>
+    bool Dress(Slot slot, int skin, int color)
+    {
+        if (skin is < 0 or >= Look.Skins || color is < 0 or >= Look.Colors) return false;
+        var taken = slots.Where(s => s != slot && s.Look.Skin == skin && s.Look.Color == color).Select(s => s.Look.Prop).ToList();
+        // 장식까지 다 쓰면(똑같은 모습 12명째) 가장 적게 쓴 장식을 다시 쓴다.
+        slot.Look = new(skin, color, Enumerable.Range(0, Look.Props + 1).MinBy(p => taken.Count(t => t == p)));
+        return true;
     }
 
     static string NewId() => Guid.NewGuid().ToString("N")[..12];
@@ -154,7 +181,7 @@ public sealed class Room(Storage storage)
                 if (slot == null)
                 {
                     if (slots.Count >= 50) return "ROOM_FULL";
-                    slots.Add(slot = new() { Id = NewId(), Name = n, Code = NewCode() });
+                    Add(slot = new() { Id = NewId(), Name = n, Code = NewCode() });
                     Save();
                 }
             }
@@ -227,6 +254,17 @@ public sealed class Room(Storage storage)
     }
 
     // ───────── 참가자 명령 ─────────
+
+    public void SetLook(Client client, int skin, int color)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { } s || s.Client != client || Phase == Phase.Playing) return;
+            if ((s.Look.Skin, s.Look.Color) == (skin, color) || !Dress(s, skin, color)) return;
+            Save();
+            Changed();
+        }
+    }
 
     public void SetReady(Client client, bool ready)
     {
@@ -344,7 +382,7 @@ public sealed class Room(Storage storage)
                 if (NormalizeName(line) is not { } name) errors.Add("이름은 1~20자여야 해요.");
                 else if (Taken(name, null)) errors.Add($"'{name}'은 이미 있어요.");
                 else if (slots.Count >= 50) { errors.Add("최대 50명까지예요."); break; }
-                else slots.Add(new() { Id = NewId(), Name = name, Code = NewCode() });
+                else Add(new() { Id = NewId(), Name = name, Code = NewCode() });
             }
             RosterChanged();
             return errors.Count == 0 ? null : string.Join(" ", errors.Distinct().Take(3));
@@ -390,7 +428,7 @@ public sealed class Room(Storage storage)
         Changed();
     }
 
-    void Save() => storage.Save(new(1, config, [.. slots.Select(s => new Profile(s.Id, s.Name, s.Enabled))]));
+    void Save() => storage.Save(new(Settings.Current, config, [.. slots.Select(s => new Profile(s.Id, s.Name, s.Enabled, s.Look.Skin, s.Look.Color))]));
 
     /// <summary>보낸 항목만 바꾼다. 전체를 받으면 연달아 누른 변경이 서로를 되돌린다.</summary>
     public string? SetConfig(JsonElement change)
@@ -649,7 +687,9 @@ public sealed class Room(Storage storage)
         var ranking = voidReason == null ? m.Game.Ranking(m.Tie) : [];
         int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
         int IndexOf(RankEntry r) => Array.FindIndex(m.Slots, s => s.Id == r.Id);
-        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)))).ToList();
+        // 끝날 때 AI가 맡고 있던 판은 통계에서 본인 실력으로 치지 않는다.
+        bool Auto(int i) => Away(m.Slots[i]) || m.World?.Actors[i].Controller == Controller.Ai;
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)), Auto(IndexOf(r)))).ToList();
         storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
         Phase = voidReason == null ? Phase.Result : Phase.Lobby;
         object result = new
@@ -664,7 +704,7 @@ public sealed class Room(Storage storage)
             target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
-                r.Id, name = names[r.Id], skin = IndexOf(r),
+                r.Id, name = names[r.Id], m.Slots[IndexOf(r)].Look,
                 r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
                 ride = m.Race is { } race ? Vehicle.All[race.Racers[IndexOf(r)].Ride] is var v ? new { v.Key, v.Name } : null : null, timeMs = m.Race?.TimeOf(IndexOf(r)),
                 score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
@@ -749,7 +789,7 @@ public sealed class Room(Storage storage)
         lanes = RaceGame.Lanes,
         finish = race.Finish,
         race.Boxes, race.Cones, race.Ices,
-        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, ride = race.Racers[i].Ride }),
+        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, s.Look, ride = race.Racers[i].Ride }),
     } : m.Drawing is { } drawing ? (object)new
     {
         type = "start",
@@ -761,7 +801,7 @@ public sealed class Room(Storage storage)
         minLength = drawing.MinLength,
         target = drawing.Target,
         phase = drawing.Phase,
-        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, drawn = drawing.Drawn(i) }),
+        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, s.Look, drawn = drawing.Drawn(i) }),
     } : (object)new
     {
         type = "start",
@@ -772,7 +812,7 @@ public sealed class Room(Storage storage)
         h = m.World.H,
         startTick = Rules.CountdownTicks,
         endTick = m.World.EndTick,
-        actors = m.Slots.Select(s => new { s.Id, s.Name }),
+        actors = m.Slots.Select(s => new { s.Id, s.Name, s.Look }),
     };
 
     static object TieState(Match m, TieBreak tie, Client client) => new
@@ -804,7 +844,7 @@ public sealed class Room(Storage storage)
         type = "lobby",
         phase = Phase,
         config,
-        slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, connected = s.Client != null, s.Ready, s.Auto }),
+        slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, s.Look, connected = s.Client != null, s.Ready, s.Auto }),
     };
 
     object HostState(Client host) => new
@@ -813,12 +853,13 @@ public sealed class Room(Storage storage)
         me = host.Slot?.Id,
         phase = Phase,
         config,
-        slots = slots.Select(s => new { s.Id, s.Name, s.Code, s.Enabled, connected = s.Client != null, s.Ready, s.Auto, rtt = s.Client?.Rtt ?? -1 }),
+        slots = slots.Select(s => new { s.Id, s.Name, s.Look, s.Code, s.Enabled, connected = s.Client != null, s.Ready, s.Auto, rtt = s.Client?.Rtt ?? -1 }),
         spectatorCode = SpectatorCode,
         spectators = watchers.Count(w => w.Role == Role.Spectator),
         network = NetworkInfo(),
         warning = storage.Warning,
         history = storage.History.Take(50),
+        stats = Stats.From(storage.History),
     };
 
     public void Changed()

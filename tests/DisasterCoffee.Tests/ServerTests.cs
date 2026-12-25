@@ -291,7 +291,7 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
     }
 
-    [Fact] // 말도 안 되는 경마: 고르기 → 출발 → 결승. 조작은 정해진 때만 통하고, 순위는 서버가 정한다.
+    [Fact] // 경마: 고르기 → 출발 → 결승. 조작은 정해진 때만 통하고, 순위는 서버가 정한다.
     public async Task Race_runs_from_picking_to_result()
     {
         var (h, codes, ids) = await Roster(3);
@@ -381,7 +381,7 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.NotNull(room.SetConfig(JsonSerializer.SerializeToElement(new { luck = 10 })));
         var r = (await h.Wait("result", null, 50000))!.Value;
         Assert.Equal(2, r.GetProperty("ranking").EnumerateArray().Count(x => x.GetProperty("penalty").GetBoolean()));
-        var cfg = new MatchConfig { DurationSeconds = 30, PenaltyCount = 2, Difficulty = Difficulty.Hard };
+        var cfg = new MatchConfig { DurationSeconds = 30, PenaltyCount = 2, Difficulty = Difficulty.Hard, Collision = CollisionMode.Normal, Ai = AiLevel.Normal };
         var seed = Convert.FromHexString(r.GetProperty("seed").GetString()!);
         Assert.Equal(start.GetProperty("commit").GetString(), MatchConfig.Commit(r.GetProperty("roundId").GetString()!, cfg.Hash(ids), seed));
         // 전원 AI 경기이므로 공개된 시드로 다시 돌리면 결과가 같아야 한다.
@@ -397,7 +397,64 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(r.GetProperty("roundId").GetString(), (await late.Wait("result"))!.Value.GetProperty("roundId").GetString());
         var reopened = new Storage(dir);
         Assert.Equal(5, reopened.Load().Roster.Count);
-        Assert.Single(reopened.History);
+        Assert.All(Assert.Single(reopened.History).Rows, x => Assert.True(x.Auto));
+    }
+
+    [Fact] // 커피는 모두 세고, 자동 플레이로 끝난 판은 1등과 실력에서 뺀다. 벌점이 같으면 함께 1등이다.
+    public void Stats_count_wins_coffees_and_skill()
+    {
+        static HistoryEntry Entry(GameKind game, params HistoryRow[] rows) => new("r", DateTime.UtcNow, "완료", new() { Game = game }, "", "", [.. rows]);
+        static HistoryRow Row(string name, int damage, bool penalty = false, bool auto = false) => new(name, damage, penalty, false, 0, Auto: auto);
+        var stats = Stats.From([
+            Entry(GameKind.Disaster, Row("나", 9, true), Row("다", 2), Row("가", 2)),
+            Entry(GameKind.Race, Row("다", 3, true), Row("가", 2), Row("나", 1, auto: true)),
+            Entry(GameKind.Disaster),   // 무효가 된 판
+        ]);
+        Assert.Equal(["가", "다", "나"], stats.Select(p => p.Name));
+        var (a, c, b) = (stats[0], stats[1], stats[2]);
+        Assert.Equal((2, 1, 0), (a.Played, a.Wins, a.Coffees));
+        Assert.Equal((2, 1, 1), (c.Played, c.Wins, c.Coffees));
+        Assert.Equal((2, 0, 1), (b.Played, b.Wins, b.Coffees));
+        Assert.Equal((new Skill(1, 75), null, new Skill(1, 50)), (a.Skills[0], a.Skills[1], a.Skills[2]));
+        Assert.Equal((new Skill(1, 0), null, null), (b.Skills[0], b.Skills[1], b.Skills[2]));
+    }
+
+    [Fact] // 기본값이 바뀌기 전에 저장된 파일은 명단만 이어 쓰고, 그 뒤로 고친 설정은 유지한다.
+    public void Old_settings_start_from_the_new_defaults_once()
+    {
+        var d = Path.Combine(dir, "old");
+        var old = new MatchConfig { DurationSeconds = 30, Ai = AiLevel.Novice };
+        new Storage(d).Save(new(1, old, [new("a", "가", true)]));
+        var s = new Storage(d).Load();
+        Assert.Equal(new MatchConfig(), s.Config);
+        Assert.Single(s.Roster);
+        new Storage(d).Save(new(Settings.Current, old, s.Roster));
+        Assert.Equal(old, new Storage(d).Load().Config);
+    }
+
+    [Fact] // 처음에는 모두 다른 모습이고, 똑같이 고르면 나중에 고른 사람에게만 장식이 달린다. 고른 모습은 저장된다.
+    public async Task Same_look_gets_a_prop_and_choice_is_saved()
+    {
+        var (h, codes, _) = await Roster(50);
+        static string Key(JsonElement s) => s.GetProperty("look").GetRawText();
+        await h.Send(new { type = "refresh" });
+        var state = (await h.Wait("host", m => m.GetProperty("slots").GetArrayLength() == 50))!.Value;
+        Assert.Equal(50, state.GetProperty("slots").EnumerateArray().Select(Key).Distinct().Count());
+
+        var bots = new List<Bot>();
+        for (var i = 0; i < 3; i++)
+        {
+            bots.Add(await Join(codes[i]));
+            await bots[i].Send(new { type = "look", skin = 14, color = 3 });
+            var n = i;
+            var look = (await bots[i].Wait("lobby", m => m.GetProperty("slots")[n].GetProperty("look") is var l && l.GetProperty("skin").GetInt32() == 14 && l.GetProperty("color").GetInt32() == 3))!.Value.GetProperty("slots")[n].GetProperty("look");
+            Assert.Equal(i, look.GetProperty("prop").GetInt32());
+        }
+        await bots[0].Send(new { type = "look", skin = 15, color = 0 });   // 없는 캐릭터는 무시한다.
+        await bots[0].Send(new { type = "look", skin = 3, color = 1 });
+        Assert.NotNull(await bots[0].Wait("lobby", m => m.GetProperty("slots")[0].GetProperty("look").GetProperty("skin").GetInt32() == 3));
+        Assert.Equal([(3, 1), (14, 3), (14, 3)], new Storage(dir).Load().Roster.Take(3).Select(p => (p.Skin!.Value, p.Color!.Value)));
+        foreach (var b in bots) b.Dispose();
     }
 
     [Fact] // STORE-01

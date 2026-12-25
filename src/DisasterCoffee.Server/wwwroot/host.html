@@ -34,17 +34,24 @@
     </section>
     <section class="card settings">
       <h3 class="row">게임 설정 <button id="reset" class="ghost">기본값으로</button></h3>
-      <div class="field"><span>방장도 참가</span><select id="hostPlay" aria-label="방장이 직접 플레이할 캐릭터"></select></div>
+      <div class="field"><span>방장도 참가</span><select id="hostPlay" aria-label="방장이 직접 플레이할 캐릭터"></select><button id="look" class="ghost wide" hidden>내 캐릭터·옷 색 바꾸기</button></div>
       <div id="settings"></div>
       <p id="summary" class="hint"></p>
       <button id="start" class="big">게임 시작</button>
     </section>
     <section class="card">
       <h3>지난 기록 <button id="clearHistory" class="ghost small">모두 지우기</button></h3>
+      <button id="openStats" class="wide">통계 보기</button>
       <ol id="history" class="history scroll"></ol>
     </section>
   </div>
 </main>
+<dialog id="stats" class="card stats" aria-labelledby="statsTitle">
+  <form method="dialog"><h3 id="statsTitle">최근 30일 통계 <button class="ghost small">닫기</button></h3></form>
+  <div id="crowns" class="crowns"></div>
+  <div class="scroll"><table id="statsTable"><thead><tr><th>이름</th><th>판수</th><th>1등</th><th>커피</th></tr></thead><tbody></tbody></table></div>
+  <p class="hint">실력 점수는 이긴 상대의 비율이에요. 100점이면 늘 1등이에요. 판수와 커피는 모두 세고, 1등과 실력은 자동 플레이로 끝난 판을 빼고 세요.</p>
+</dialog>
 <main id="game" class="screen" hidden></main>
 <div id="banner" class="banner" role="status" hidden></div>
 </body>

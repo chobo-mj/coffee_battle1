@@ -5,6 +5,7 @@ import { showTiebreak } from "./tiebreak.js";
 import { showShape, SHAPE } from "./shape.js";
 import { showRace } from "./race.js";
 import { face } from "./art.js";
+import { lookPicker } from "./look.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
@@ -17,6 +18,7 @@ const LABEL = {
 let me = null, lobby = null, inMatch = false, resultBox = null, tie = null, shape = null, race = null, actors = [];
 
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }) });
+const picker = lookPicker(m => net.send(m));
 const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
 const banner = text => { $("banner").hidden = !text; $("banner").textContent = text ?? ""; };
 
@@ -91,17 +93,19 @@ function closeTie() { tie?.close(); shape?.close(); race?.close(); tie = shape =
 function renderLobby() {
   if (!lobby) return;
   $("count").textContent = `${lobby.slots.length}명`;
-  $("slots").replaceChildren(...lobby.slots.map((s, i) => {
+  $("slots").replaceChildren(...lobby.slots.map(s => {
     const li = document.createElement("li"), state = document.createElement("small");
     li.className = (s.id === me ? "mine " : "") + (s.ready ? "ready" : "");
     state.textContent = !s.connected || s.auto ? "자동 플레이" : s.ready ? "준비 완료" : "직접 플레이";
-    li.append(face(i), document.createTextNode(s.name), state);
+    li.append(face(s.look), document.createTextNode(s.name), state);
     return li;
   }));
-  const index = lobby.slots.findIndex(s => s.id === me), mine = lobby.slots[index];
+  const mine = lobby.slots.find(s => s.id === me);
+  picker.update(mine?.look);
   document.querySelector(".me").hidden = !mine;
   if (mine) {
-    if ($("myFace").dataset.i !== String(index)) { $("myFace").dataset.i = index; $("myFace").replaceChildren(face(index).firstChild); }
+    const key = JSON.stringify(mine.look);
+    if ($("myFace").dataset.look !== key) { $("myFace").dataset.look = key; $("myFace").replaceChildren(face(mine.look).firstChild); }
     $("myName").textContent = mine.name;
     $("ready").textContent = mine.ready ? "준비 완료! (취소)" : "준비하기";
     $("ready").classList.toggle("on", mine.ready);
@@ -115,7 +119,7 @@ function renderLobby() {
   $("howShape").hidden = !drawing || c.shape === "Angle";
   $("howAngle").hidden = !drawing || c.shape !== "Angle";
   $("rules").replaceChildren(...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
-    : c.game === "Race" ? [["게임", "말도 안 되는 경마"], ["커피 담당", `꼴찌부터 ${c.penaltyCount}명`], ["경기 시간", "1분쯤"], ["AI 실력", LABEL.ai[c.ai]]]
+    : c.game === "Race" ? [["게임", "경마"], ["커피 담당", `꼴찌부터 ${c.penaltyCount}명`], ["경기 시간", "1분쯤"], ["AI 실력", LABEL.ai[c.ai]]]
     : [["게임", "재난 커피"], ["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
     ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]]).map(([k, v]) => {
     const li = document.createElement("li"), b = document.createElement("b");
@@ -124,6 +128,7 @@ function renderLobby() {
   }));
 }
 
+$("look").onclick = () => picker.open();
 $("ready").onclick = () => net.send({ type: "ready", ready: !lobby.slots.find(s => s.id === me)?.ready });
 $("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); };
 for (const b of $("mode").children) b.onclick = () => net.send({ type: "auto", on: b.dataset.auto === "true" });

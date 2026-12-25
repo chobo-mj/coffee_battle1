@@ -18,7 +18,7 @@ export function showTiebreak(root, m, { actors, myId, auto, net }) {
   const setClock = ms => [...clock(ms)].forEach((c, i) => { time.children[i].textContent = c; });
   const cards = new Map(m.players.map(p => {
     const i = actors.findIndex(a => a.id === p.id), card = el("div", "contender" + (p.id === myId ? " self" : "")), state = el("small", "", "도전 중");
-    card.append(face(i), el("span", "", actors[i].name), state);
+    card.append(face(actors[i].look), el("span", "", actors[i].name), state);
     return [p.id, { card, state }];
   }));
   list.classList.toggle("many", cards.size > 6);

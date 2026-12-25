@@ -74,6 +74,24 @@ td button { font-size: 14px; padding: 1px 6px; border-width: 2px; }
 .step output { min-width: 3.5em; text-align: center; font-size: 20px; }
 input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 #reset { margin-bottom: 8px; } #summary { margin-bottom: 8px; }
+button.wide { width: 100%; margin-bottom: 8px; }
+.stats { width: min(900px, 94vw); max-height: 92vh; color: var(--ink); }
+.stats::backdrop { background: rgba(42, 23, 17, .6); }
+.stats .scroll { max-height: 44vh; margin-bottom: 8px; }
+.stats .who { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.crowns { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.crowns div { display: grid; align-content: start; border: 2px solid var(--line); border-radius: 14px; padding: 8px 12px; background: #fff; }
+.crowns small { color: var(--soft); } .crowns b { font-weight: normal; font-size: 20px; color: var(--coral-d); overflow-wrap: anywhere; line-height: 1.25; }
+#look.wide { margin: 6px 0 0; }
+.look { width: min(640px, 94vw); max-height: 94vh; color: var(--ink); }
+.look::backdrop { background: rgba(42, 23, 17, .6); }
+.preview { display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 22px; margin-bottom: 8px; }
+.preview .face { width: 116px; height: 116px; }
+.skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.skins button { display: grid; justify-items: center; background: #fff; color: var(--ink); border-color: var(--line); padding: 4px; line-height: 1.2; }
+.skins button[aria-pressed=true] { background: #ffeedd; border-color: var(--coral); }
+.colors { margin-bottom: 8px; }
+.colors button::before { content: ""; display: inline-block; width: 18px; height: 18px; border: 2px solid var(--ink); border-radius: 50%; background: var(--dye); margin-right: 6px; vertical-align: -3px; }
 .history { list-style: none; font-size: 15px; }
 .history li { border-top: 2px dotted var(--line); padding: 6px 0; }
 .history b { color: var(--coral-d); font-weight: normal; }
@@ -201,7 +219,7 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .calm .hurt.on { animation-duration: .25s; opacity: 0; }
 h3.row { margin-top: 0; }
 
-/* 말도 안 되는 경마 */
+/* 경마 */
 .racegame { position: absolute; inset: 0; z-index: 4; background: #3a2119; color: #fff; overflow: hidden; }
 .racegame .track { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 .raceicon { width: 100%; height: 100%; }

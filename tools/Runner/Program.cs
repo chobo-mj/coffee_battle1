@@ -14,7 +14,7 @@ static class Simulation
     /// <summary>전원 AI 경기를 많이 돌려 재미(피해 분포·동점)와 공정성(자리별 당첨 편차), 틱 시간을 본다.</summary>
     public static int Run(int games)
     {
-        Console.WriteLine($"조합별 {games}판, 전원 AI(보통), K=1");
+        Console.WriteLine($"조합별 {games}판, 전원 AI({new MatchConfig().Ai}), K=1");
         Console.WriteLine("  N   D 난이도  재난수 평균피해 최소/최대  경계동점%  자리편차χ²(자유도)  틱P99(ms)");
         foreach (var d in new[] { Difficulty.Easy, Difficulty.Normal, Difficulty.Hard })
             foreach (var n in new[] { 2, 10, 30, 50 })

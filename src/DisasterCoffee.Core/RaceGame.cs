@@ -42,7 +42,7 @@ public sealed class Racer(string id, Rng ai)
 }
 
 /// <summary>
-/// 말도 안 되는 경마. 5개의 길을 저절로 달리고, 길 바꾸기·시작 부스터·아이템·응원만 조작한다.
+/// 경마. 5개의 길을 저절로 달리고, 길 바꾸기·시작 부스터·아이템·응원만 조작한다.
 /// 결승선에 늦게 도착한 사람이 커피 담당이다. 상태는 30Hz 틱으로만 바뀐다.
 /// </summary>
 public sealed class RaceGame : IRound

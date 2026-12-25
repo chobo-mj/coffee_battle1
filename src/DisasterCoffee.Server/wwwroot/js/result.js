@@ -22,7 +22,7 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
   const time = x => x.timeMs == null ? "도착 못 함" : `${(x.timeMs / 1000).toFixed(2)}초`;
   const badge = (x, pose, note) => {
     const w = el("div", "winner");
-    w.append(shapes ? drawing(x) : face(x.skin, pose), ...(race ? [raceIcon(`v_${x.ride.key}`)] : []), el("span", "", x.name));
+    w.append(shapes ? drawing(x) : face(x.look, pose), ...(race ? [raceIcon(`v_${x.ride.key}`)] : []), el("span", "", x.name));
     if (note) w.append(el("small", "", note));
     return w;
   };

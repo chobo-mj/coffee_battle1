@@ -28,7 +28,7 @@ SFX = {
     "beep": [(I + "impactWood_heavy_000", 0, 0, 1.2, .4), (O + "drum-1", 0, 0, 1.2, .4)],
     "go": [(O + "steam_whistle-1", 0, -2, 1.2, 1.4), (O + "car_horn-1", .05, 0, 1, .5), (O + "bicycle_horn-1", .35, 2, 1.1, .7), (O + "applause-1", .2, 4, 1, 2.2), (O + "laugh-2", .5, 0, 1.15, 1.8)],
     "alarm": [(O + "siren-1", 0, 0, 1.1, 2.2), (O + "steam_whistle-2", .2, -8, 1, 1.5)],
-    # 말도 안 되는 경마
+    # 경마
     "neigh": [(O + "horse-1", 0, 2, 1.15, 1.8), (O + "bicycle_horn-1", .7, -4, 1.2, .6)],
     "getitem": [(O + "magic-1", 0, 0, 1.2, .9), (O + "ding-1", .05, -2, 1.5, .5)],
     "boost": [(S + "spaceEngineSmall_000", 0, 0, 1.5, 1.1), (O + "whoosh-3", 0, 2, 1.3, 1.2), (O + "bicycle_horn-1", .1, -4, 1.4, .5)],

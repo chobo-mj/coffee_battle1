@@ -3,9 +3,13 @@ using DisasterCoffee.Core;
 
 namespace DisasterCoffee.Server;
 
-public sealed record Profile(string Id, string Name, bool Enabled);
-public sealed record Settings(int Version, MatchConfig Config, List<Profile> Roster);
-public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null, int? Score = null);
+public sealed record Profile(string Id, string Name, bool Enabled, int? Skin = null, int? Color = null);
+public sealed record Settings(int Version, MatchConfig Config, List<Profile> Roster)
+{
+    /// <summary>기본 설정값을 바꾸면 올린다. 옛 파일은 명단만 이어 쓰고 설정은 새 기본값으로 시작한다.</summary>
+    public const int Current = 2;
+}
+public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null, int? Score = null, bool Auto = false);
 public sealed record HistoryEntry(string RoundId, DateTime AtUtc, string Status, MatchConfig Config, string Commit, string Seed, List<HistoryRow> Rows);
 
 /// <summary>방장 PC의 로컬 파일 저장. 실패하면 메모리로만 동작하고 Warning에 이유를 남긴다.</summary>
@@ -21,7 +25,7 @@ public sealed class Storage(string directory)
     public Settings Load()
     {
         history = [.. (Read<List<HistoryEntry>>("history.json") ?? []).Where(h => h.AtUtc > DateTime.UtcNow.AddDays(-KeepDays))];
-        return Read<Settings>("settings.json") is { Config: not null, Roster: not null } s ? s : new(1, new(), []);
+        return Read<Settings>("settings.json") is { Config: not null, Roster: not null } s ? s.Version < Settings.Current ? s with { Config = new() } : s : new(Settings.Current, new(), []);
     }
 
     public void Save(Settings settings) => Write("settings.json", settings);

@@ -2,11 +2,12 @@
 사용법: python build.py <원본 폴더> <wwwroot/assets>   (필요: pillow, numpy, scipy)"""
 import json, sys
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 src, out = sys.argv[1], sys.argv[2]
-SKINS = "cat bear rabbit penguin dog frog chick panda fox hamster".split()
+SKINS = "cat bear rabbit penguin dog frog chick panda fox hamster pig lion koala sheep dino".split()
+PROPS = "sprout ribbon flower party propeller egg duckling berry wizard donut".split()
 
 
 def key(name):
@@ -48,22 +49,48 @@ def tight(im, box):
     return small(im, (max(1, round(im.width * k)), max(1, round(im.height * k))))
 
 
-frames = {}
+def undress(im, green):
+    """파란(펭귄·강아지는 초록) 옷을 회색 명암으로 바꾸고, 옷이 있는 자리를 나타내는 가림막을 돌려준다. 화면에서 여기에 색을 곱한다."""
+    a = np.asarray(im).astype(np.float32)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    main, rest = (g, np.maximum(r, b)) if green else (b, np.maximum(r, g))
+    # 연두색 옷에 섞인 붉은 기는 조금 봐준다. 옷은 채도가 아주 높아 털이나 눈물과 겹치지 않는다.
+    if green: rest = np.maximum(b, r * .95)
+    cover = np.clip((main - rest) / np.maximum(main, 1) * 2.8 - .35, 0, 1) * np.clip((main - 70) / 60, 0, 1) * (a[..., 3] > 0)
+    lab, n = ndimage.label(cover > .3)
+    if n:
+        size = ndimage.sum(cover > .3, lab, range(1, n + 1))
+        cover[np.isin(lab, [i + 1 for i in range(n) if size[i] < size.max() * .02])] = 0
+    top = np.percentile(main[cover > .8], 80)
+    gray = np.clip(main / top, .0, 1) * 255
+    for i in range(3): a[..., i] = a[..., i] * (1 - cover) + gray * cover
+    return Image.fromarray(a.clip(0, 255).astype(np.uint8), "RGBA"), Image.fromarray((cover * 255).astype(np.uint8))
+
+
+frames, clothes, heads = {}, {}, {}
 CELL = 112
 for s in SKINS:
-    base = key(f"{s}_a")
+    base = key(f"n_{s}_a")
     bb = base.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
     k = (CELL - 4) / (bb[3] - bb[1]) * base.width          # 원본 폭 대비 배율
     for pose in ("a", "r1", "h", "k"):
-        im = key(f"{s}_{pose}")
+        im, cover = undress(key(f"n_{s}_{pose}"), s in ("penguin", "dog"))
         b = im.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
-        im = im.crop(b)
-        z = k / Image.open(f"{src}/{s}_{pose}.png").width
+        im, cover = im.crop(b), cover.crop(b)
+        z = k / Image.open(f"{src}/n_{s}_{pose}.png").width
         z = min(z, (CELL - 2) / im.width, (CELL - 2) / im.height)
         im = small(im, (round(im.width * z), round(im.height * z)))
-        cell = Image.new("RGBA", (CELL, CELL))
-        cell.paste(im, ((CELL - im.width) // 2, CELL - 1 - im.height))   # 발 위치를 맞춘다
-        frames[f"{s}_{pose}"] = cell
+        at = ((CELL - im.width) // 2, CELL - 1 - im.height)   # 발 위치를 맞춘다
+        cell, mask = Image.new("RGBA", (CELL, CELL)), Image.new("L", (CELL, CELL))
+        cell.paste(im, at); mask.paste(cover.resize(im.size, Image.LANCZOS), at)
+        frames[f"{s}_{pose}"], clothes[f"{s}_{pose}"] = cell, mask
+        # 머리 장식을 놓을 정수리: 윗부분의 가운데 열에서 처음 나오는 불투명한 점
+        solid = np.asarray(cell.getchannel("A")) > 128
+        rows = np.where(solid.any(1))[0]
+        head = solid[rows[0]:rows[0] + int((rows[-1] - rows[0]) * .45)]
+        hx = int(np.round(np.nonzero(head)[1].mean()))
+        heads[f"{s}_{pose}"] = [round(hx / CELL, 3), round(float(np.argmax(solid[:, hx])) / CELL, 3)]
+for p in PROPS: frames[f"p_{p}"] = tight(key(f"p_{p}"), 52)
 
 for name, box in dict(meteor=150, boom2=190, pow=150, star=36, target=128, wind=120, cup=150, heart=48, bean=40, robot=36).items():
     frames[name] = tight(key(name), box)
@@ -96,14 +123,20 @@ def pack(frames, W, name):
         pos[n] = (x, y); x += im.width + 2; h = max(h, im.height)
     atlas = Image.new("RGBA", (W, y + h))
     for n in order:
-        atlas.paste(frames[n], pos[n]); m[n] = [*pos[n], *frames[n].size]
+        atlas.paste(frames[n], pos[n]); m[n] = [*pos[n], *frames[n].size, *heads.get(n, [])]
     atlas.save(f"{out}/{name}.webp", quality=84, alpha_quality=90, method=6)
     json.dump(m, open(f"{out}/{name}.json", "w"), separators=(",", ":"))
+    return atlas.size, pos
 
 
-pack(frames, 1232, "atlas")
+size, pos = pack(frames, 1232, "atlas")
+# 옷 자리만 담은 가림막. 색을 곱할 때 쓴다.
+mask = Image.new("L", size)
+for n, im in clothes.items(): mask.paste(im, pos[n])
+sheet = Image.new("RGBA", size, "white"); sheet.putalpha(mask)
+sheet.save(f"{out}/clothes.webp", quality=60, alpha_quality=80, method=6)
 
-# 말도 안 되는 경마: 탈것(v_)과 아이템·장애물(i_). 경마를 할 때만 받는다.
+# 경마: 탈것(v_)과 아이템·장애물(i_). 경마를 할 때만 받는다.
 race = {f"v_{k}": tight(key(f"v_{k}"), 220) for k in "chair snail robot duck banana horse cart toilet carpet dog washer bed stroller rocket fish ostrich".split()}
 race["v_stroller"] = race["v_stroller"].transpose(Image.FLIP_LEFT_RIGHT)
 race |= {f"i_{k}": tight(key(f"i_{k}"), 130) for k in "espresso coldbrew umbrella teleport ice meeting fog swap box cone ufo".split()}
@@ -121,4 +154,13 @@ c = np.concatenate([c[:, n:n + f] * (1 - t) + c[:, :f] * t, c[:, f:n]], 1)
 t = t.transpose(1, 0, 2)
 c = np.concatenate([c[n:n + f] * (1 - t) + c[:f] * t, c[f:n]], 0)
 Image.fromarray(c.astype(np.uint8)).save(f"{out}/coffee.webp", quality=70, method=6)
-small(frames["cup"], (64, round(64 * frames["cup"].height / frames["cup"].width))).save(f"{out}/icon.webp", quality=85)
+
+# 프로그램 아이콘: 산호색 둥근 바탕 위의 왕관 쓴 커피잔. EXE용 app.ico와 웹 화면용 icon.webp.
+cup = key("app"); cup = cup.crop(cup.getbbox())
+icon = Image.new("RGBA", (1024, 1024))
+ImageDraw.Draw(icon).rounded_rectangle((0, 0, 1023, 1023), 230, fill="#f2644b")
+scale = 960 / max(cup.size)
+cup = cup.resize((round(cup.width * scale), round(cup.height * scale)), Image.LANCZOS)
+icon.alpha_composite(cup, ((1024 - cup.width) // 2, (1024 - cup.height) // 2))
+icon.resize((128, 128), Image.LANCZOS).save(f"{out}/icon.webp", quality=90)
+icon.resize((256, 256), Image.LANCZOS).save(f"{out}/../../app.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])

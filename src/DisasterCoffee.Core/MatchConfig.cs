@@ -16,9 +16,9 @@ public sealed record MatchConfig
     public GameKind Game { get; init; } = GameKind.Disaster;
     public int DurationSeconds { get; init; } = 60;
     public int PenaltyCount { get; init; } = 1;
-    public Difficulty Difficulty { get; init; } = Difficulty.Normal;
-    public CollisionMode Collision { get; init; } = CollisionMode.Normal;
-    public AiLevel Ai { get; init; } = AiLevel.Normal;
+    public Difficulty Difficulty { get; init; } = Difficulty.Hard;
+    public CollisionMode Collision { get; init; } = CollisionMode.Strong;
+    public AiLevel Ai { get; init; } = AiLevel.Expert;
     public int Luck { get; init; } = 60;
     /// <summary>도형 그리기: 그릴 도형.</summary>
     public Shape Shape { get; init; } = Shape.Circle;
