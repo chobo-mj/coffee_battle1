@@ -6,6 +6,9 @@ using System.Text.Json;
 using DisasterCoffee.Core;
 using DisasterCoffee.Server;
 
+// 서버 테스트는 실제 시간에 맞춰 신호를 보내므로 CPU를 많이 쓰는 Core 테스트와 동시에 돌리지 않는다.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace DisasterCoffee.Tests;
 
 /// <summary>실제 Kestrel과 실제 웹소켓으로 확인한다.</summary>
@@ -256,7 +259,7 @@ public sealed class ServerTests : IAsyncLifetime
             BitConverter.TryWriteBytes(seed, n);
             var w = new World(cfg, ids, seed);
             while (!w.Finished) w.Step();
-            if (w.TieGroup().Count < 3) continue;
+            if (Standings.Tie(w, 1).Ids.Count < 3) continue;
             room.NewSeed = () => seed;
             break;
         }
@@ -288,6 +291,46 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
     }
 
+    [Fact] // 도형 그리기: 서버가 채점하고, 안 그린 사람은 0점, 빠진 사람은 AI가 그린다.
+    public async Task Shape_game_runs_from_start_to_result()
+    {
+        var (h, codes, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { game = "Shape", shape = "Angle", moveCanvas = true } });   // 각도기에서는 종이가 움직이지 않는다
+        Assert.False((await h.Wait("host", m => m.GetProperty("config").GetProperty("shape").GetString() == "Angle"))!.Value.GetProperty("config").GetProperty("moveCanvas").GetBoolean());
+        await h.Send(new { type = "config", config = new { shape = "Circle", hideLine = true } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("hideLine").GetBoolean());
+        using var a = await Join(codes[0]);
+        using var b = await Join(codes[1]);
+        await a.Wait("welcome");
+        var token = (await b.Wait("welcome"))!.Value.GetProperty("token").GetString();
+        var circle = Enumerable.Range(0, 60).SelectMany(i => new[] { (int)(500 + 300 * Math.Cos(i * Math.Tau / 59)), (int)(500 + 300 * Math.Sin(i * Math.Tau / 59)) }).ToArray();
+        await h.Send(new { type = "start" });
+        var start = (await a.Wait("start"))!.Value;
+        Assert.True(start.GetProperty("config").GetProperty("hideLine").GetBoolean());
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var wait = start.GetProperty("startIn").GetInt32();
+        await a.Send(new { type = "draw", points = circle });                         // 시작 전에는 받지 않는다
+        while (clock.ElapsedMilliseconds < wait + 500) { foreach (var x in new[] { a, b }) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
+        await a.Send(new { type = "draw", points = new[] { 5, 5, 6, 6, 2000, 7 } });    // 종이 밖
+        await a.Send(new { type = "draw", points = circle });
+        var mine = (await a.Wait("drawn"))!.Value;
+        Assert.Equal(ids[0], mine.GetProperty("id").GetString());
+        Assert.InRange(mine.GetProperty("score").GetInt32(), 9950, 10000);              // 내 점수는 바로 알지만
+        Assert.False((await b.Wait("drawn"))!.Value.TryGetProperty("score", out _));    // 남의 점수는 결과에서 안다
+        using var again = await Hello(new { type = "hello", v = 1, token });
+        Assert.True((await again.Wait("start"))!.Value.GetProperty("actors")[0].GetProperty("drawn").GetBoolean());
+        var beat = Task.Run(async () => { while (clock.ElapsedMilliseconds < wait + 11000) { await again.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); } });
+        var r = (await h.Wait("result", null, 15000))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
+        Assert.Equal(ids[1], r[0].GetProperty("id").GetString());
+        Assert.Equal(0, r[0].GetProperty("score").GetInt32());
+        Assert.False(r[0].TryGetProperty("stroke", out _));
+        Assert.Equal(ids[0], r[2].GetProperty("id").GetString());
+        Assert.InRange(r[2].GetProperty("score").GetInt32(), 9950, 10000);
+        Assert.InRange(r[1].GetProperty("score").GetInt32(), 1, 9949);
+        Assert.Equal([true, false, false], r.Select(x => x.GetProperty("penalty").GetBoolean()));
+        await beat;
+    }
+
     [Fact] // NET-05, RULE-04, STORE-01
     public async Task Full_match_result_is_verifiable_saved_and_resent()
     {
@@ -306,8 +349,9 @@ public sealed class ServerTests : IAsyncLifetime
         // 전원 AI 경기이므로 공개된 시드로 다시 돌리면 결과가 같아야 한다.
         var replay = new World(cfg, ids, seed);
         while (!replay.Finished) replay.Step();
-        var tie = new TieBreak(replay.TieGroup(), seed, cfg.Ai);
-        for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, TieBreak.TargetMs + 150);
+        var tie = new TieBreak(Standings.Tie(replay, cfg.PenaltyCount).Ids, seed, cfg.Ai);
+        for (var ms = 0; ms < TieBreak.LimitMs; ms += 33)
+            for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, ms);
         Assert.True(clock.Elapsed.TotalSeconds < (tie.Ids.Count > 0 ? 44 : 30), $"{clock.Elapsed}");
         Assert.Equal(replay.Ranking(tie).Select(x => x.Id), r.GetProperty("ranking").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
 

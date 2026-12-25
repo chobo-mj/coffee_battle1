@@ -53,8 +53,22 @@ public sealed class Room(Storage storage)
     /// <summary>네트워크 지연 보정 한도. 이보다 이른 시각을 보내면 서버 시계 기준으로 자른다.</summary>
     const int TieLagMs = 300;
 
-    sealed record Match(string RoundId, World World, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
+    /// <summary>도형 그리기에서 안내와 3초 세기를 보여주는 시간.</summary>
+    const int DrawingLeadMs = 5000;
+    /// <summary>10초에 딱 맞춰 낸 그림이 도착하기를 기다리는 시간.</summary>
+    const int DrawingGraceMs = 800;
+    /// <summary>마지막에 낸 사람도 자기 점수를 볼 수 있게 결과로 넘어가기 전에 머무는 시간.</summary>
+    const int DrawingShowMs = 2500;
+
+    sealed record Match(string RoundId, IRound Game, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
     {
+        /// <summary>재난 커피일 때만 있다.</summary>
+        public World? World => Game as World;
+        /// <summary>도형 그리기일 때만 있다.</summary>
+        public ShapeGame? Drawing => Game as ShapeGame;
+        public double DrawingMs => Stopwatch.GetElapsedTime(StartedAt).TotalMilliseconds - DrawingLeadMs;
+        /// <summary>도형 그리기를 마감한 시각. 그 뒤로는 그림을 받지 않는다.</summary>
+        public double? DrawingClosedMs;
         public int Announced;
         public TieBreak? Tie;
         public long TieAt;
@@ -220,7 +234,7 @@ public sealed class Room(Storage storage)
                 s.LastMoved = now;
                 if (!s.Auto) SetController(s, Controller.Human);
             }
-            match.World.SetInput(i, x, y, dash);
+            match.World?.SetInput(i, x, y, dash);
         }
     }
 
@@ -233,6 +247,18 @@ public sealed class Room(Storage storage)
             var i = tie.IndexOf(s.Id);
             var now = (int)m.TieMs;
             if (i >= 0 && tie.Stop(i, Math.Clamp(ms, now - TieLagMs, now))) Stopped(tie, i);
+        }
+    }
+
+    /// <summary>도형 그리기에서 내 그림을 낸다. 점수는 서버가 매기고, 다른 사람의 점수는 결과에서 공개한다.</summary>
+    public void Draw(Client client, int[] xy)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Drawing: { } drawing, Tie: null } m) return;
+            var i = Array.IndexOf(m.Slots, s);
+            if (i < 0 || m.DrawingMs < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
+            if (drawing.Submit(i, [.. xy.Chunk(2).Where(p => p.Length == 2).Select(p => ((double)p[0], (double)p[1]))])) Drawn(m, drawing, i);
         }
     }
 
@@ -259,7 +285,7 @@ public sealed class Room(Storage storage)
     {
         if (match == null) return;
         var i = Array.IndexOf(match.Slots, s);
-        if (i >= 0) match.World.SetController(i, c);
+        if (i >= 0) match.World?.SetController(i, c);
     }
 
     // ───────── 방장 명령 (오류가 있으면 사용자에게 보여줄 문장을 돌려준다) ─────────
@@ -332,6 +358,7 @@ public sealed class Room(Storage storage)
             var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
             foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
             var next = merged.Deserialize<MatchConfig>(Json.Options)!;
+            if (next.Shape == Shape.Angle) next = next with { MoveCanvas = false };   // 각도기 종이는 움직이지 않는다
             if (next.Validate(50) is { } error) return error;
             if (next == config) return null;
             config = next;
@@ -351,15 +378,15 @@ public sealed class Room(Storage storage)
             var ids = playing.Select(s => s.Id).ToArray();
             var seed = NewSeed();
             var roundId = Guid.NewGuid().ToString("N");
-            var world = new World(config, ids, seed);
+            IRound game = config.Game == GameKind.Shape ? new ShapeGame(config, ids, seed) : new World(config, ids, seed);
             var now = Stopwatch.GetTimestamp();
             for (var i = 0; i < playing.Length; i++)
             {
                 playing[i].LastSeen = now;
                 playing[i].LastMoved = now + Stopwatch.Frequency * 3;
-                if (playing[i] is { Client: not null, Auto: false }) world.SetController(i, Controller.Human);
+                if (playing[i] is { Client: not null, Auto: false }) (game as World)?.SetController(i, Controller.Human);
             }
-            match = new(roundId, world, playing, seed, MatchConfig.Commit(roundId, config.Hash(ids), seed), config, now);
+            match = new(roundId, game, playing, seed, MatchConfig.Commit(roundId, config.Hash(ids), seed), config, now);
             Phase = Phase.Playing;
             lastResult = null;
             Changed();
@@ -422,36 +449,73 @@ public sealed class Room(Storage storage)
                 TieTick(m, m.Tie);
                 return;
             }
+            if (m.Drawing != null)
+            {
+                DrawingTick(m, m.Drawing);
+                return;
+            }
+            var world = m.World!;
             var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt).TotalSeconds * Rules.Hz);
-            if (due - m.World.Tick > 2 * Rules.Hz)
+            if (due - world.Tick > 2 * Rules.Hz)
             {
                 Finish("서버 지연으로 무효");
                 return;
             }
-            var steps = Math.Min(3, due - m.World.Tick);
+            var steps = Math.Min(3, due - world.Tick);
             if (steps <= 0) return;
-            CheckConnections(m);
-            for (var i = 0; i < steps && !m.World.Finished; i++) m.World.Step();
+            CheckConnections(m, world);
+            for (var i = 0; i < steps && !world.Finished; i++) world.Step();
 
-            var fresh = m.World.Visible.Where(h => h.Id > m.Announced).ToArray();
+            var fresh = world.Visible.Where(h => h.Id > m.Announced).ToArray();
             if (fresh.Length > 0)
             {
                 m.Announced = fresh.Max(h => h.Id);
                 Broadcast(new { type = "hazards", list = fresh });
             }
-            var data = Snapshot(m.World);
+            var data = Snapshot(world);
             foreach (var c in Everyone()) c.SendSnapshot(data);
-            if (!m.World.Finished) return;
-            if (m.World.TieGroup() is not { Count: > 0 } tied)
-            {
-                Finish(null);
-                return;
-            }
-            m.Tie = new(tied, m.Seed, m.Config.Ai);
-            m.TieAt = Stopwatch.GetTimestamp();
-            foreach (var s in m.Slots) s.LastSeen = m.TieAt;
-            foreach (var c in Everyone()) c.Send(TieState(m, m.Tie, c));
+            if (world.Finished) FinishOrTie(m);
         }
+    }
+
+    void FinishOrTie(Match m)
+    {
+        var tied = Standings.Tie(m.Game, m.Config.PenaltyCount).Ids;
+        if (tied.Count == 0)
+        {
+            Finish(null);
+            return;
+        }
+        m.Tie = new(tied, m.Seed, m.Config.Ai);
+        m.TieAt = Stopwatch.GetTimestamp();
+        foreach (var s in m.Slots) s.LastSeen = m.TieAt;
+        foreach (var c in Everyone()) c.Send(TieState(m, m.Tie, c));
+    }
+
+    /// <summary>끊겼거나 자동 플레이라서 AI가 대신해야 하는 자리인가 (7초 맞추기, 도형 그리기)</summary>
+    static bool Away(Slot s) => s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
+
+    /// <summary>냈다는 사실만 모두에게 알리고, 점수는 본인에게만 먼저 알린다.</summary>
+    void Drawn(Match m, ShapeGame drawing, int i)
+    {
+        foreach (var c in Everyone()) c.Send(DrawnBy(m, drawing, i, c));
+    }
+
+    static object DrawnBy(Match m, ShapeGame drawing, int i, Client c) => c.Slot == m.Slots[i]
+        ? new { type = "drawn", m.Slots[i].Id, score = drawing.ScoreOf(i), angle = drawing.AngleOf(i) }
+        : new { type = "drawn", m.Slots[i].Id };
+
+    void DrawingTick(Match m, ShapeGame drawing)
+    {
+        var ms = m.DrawingMs;
+        if (m.DrawingClosedMs is { } closed)
+        {
+            if (ms > closed + DrawingShowMs) FinishOrTie(m);
+            return;
+        }
+        for (var i = 0; i < m.Slots.Length; i++)
+            if (Away(m.Slots[i]) && drawing.AiStep(i, ms)) Drawn(m, drawing, i);
+        if (drawing.AllDrawn || ms > ShapeGame.DrawMs + DrawingGraceMs) m.DrawingClosedMs = ms;
     }
 
     void TieTick(Match m, TieBreak tie)
@@ -460,24 +524,23 @@ public sealed class Room(Storage storage)
         for (var i = 0; i < tie.Ids.Count; i++)
         {
             var s = Array.Find(m.Slots, s => s.Id == tie.Ids[i])!;
-            var ai = s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
-            if (ai && tie.AiStep(i, ms)) Stopped(tie, i);
+            if (Away(s) && tie.AiStep(i, ms)) Stopped(tie, i);
         }
         // 제한 시간 직전에 누른 값이 지연 때문에 버려지지 않게 조금 더 기다린다.
         if (tie.Finished(ms - TieLagMs)) Finish(null);
     }
 
-    void CheckConnections(Match m)
+    void CheckConnections(Match m, World world)
     {
         var now = Stopwatch.GetTimestamp();
         for (var i = 0; i < m.Slots.Length; i++)
         {
             var s = m.Slots[i];
-            if (m.World.Actors[i].Controller != Controller.Human) continue;
+            if (world.Actors[i].Controller != Controller.Human) continue;
             var silent = Stopwatch.GetElapsedTime(s.LastSeen, now).TotalSeconds;
             var idle = Stopwatch.GetElapsedTime(s.LastMoved, now).TotalSeconds;
-            if (silent > 1 || idle > 5) m.World.SetController(i, Controller.Ai);
-            else if (silent > .3) m.World.SetInput(i, 0, 0, false);
+            if (silent > 1 || idle > 5) world.SetController(i, Controller.Ai);
+            else if (silent > .3) world.SetInput(i, 0, 0, false);
         }
     }
 
@@ -488,9 +551,10 @@ public sealed class Room(Storage storage)
         match = null;
         var names = m.Slots.ToDictionary(s => s.Id, s => s.Name);
         var seed = Convert.ToHexStringLower(m.Seed);
-        var ranking = voidReason == null ? m.World.Ranking(m.Tie) : [];
+        var ranking = voidReason == null ? m.Game.Ranking(m.Tie) : [];
         int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
-        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r))).ToList();
+        int IndexOf(RankEntry r) => Array.FindIndex(m.Slots, s => s.Id == r.Id);
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)))).ToList();
         storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
         Phase = voidReason == null ? Phase.Result : Phase.Lobby;
         object result = new
@@ -501,10 +565,12 @@ public sealed class Room(Storage storage)
             seed,
             commit = m.Commit,
             configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
+            target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
-                r.Id, name = names[r.Id], skin = Array.FindIndex(m.Slots, s => s.Id == r.Id),
+                r.Id, name = names[r.Id], skin = IndexOf(r),
                 r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
+                score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
             }),
         };
         if (voidReason == null) lastResult = result;
@@ -547,13 +613,25 @@ public sealed class Room(Storage storage)
         foreach (var c in Everyone()) c.Send(message);
     }
 
-    static object RoundStart(Match m) => new
+    static object RoundStart(Match m) => m.Drawing is { } drawing ? new
     {
         type = "start",
         roundId = m.RoundId,
         commit = m.Commit,
         config = m.Config,
-        w = m.World.W,
+        startIn = (int)-m.DrawingMs,
+        drawMs = ShapeGame.DrawMs,
+        minLength = drawing.MinLength,
+        target = drawing.Target,
+        phase = drawing.Phase,
+        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, drawn = drawing.Drawn(i) }),
+    } : (object)new
+    {
+        type = "start",
+        roundId = m.RoundId,
+        commit = m.Commit,
+        config = m.Config,
+        w = m.World!.W,
         h = m.World.H,
         startTick = Rules.CountdownTicks,
         endTick = m.World.EndTick,
@@ -567,7 +645,7 @@ public sealed class Room(Storage storage)
         target = TieBreak.TargetMs,
         limit = TieBreak.LimitMs,
         ignore = TieBreak.IgnoreMs,
-        penalty = m.Config.PenaltyCount - m.World.Actors.Count(a => a.Damage > m.World.Actors.First(x => x.Id == tie.Ids[0]).Damage),
+        penalty = Standings.Tie(m.Game, m.Config.PenaltyCount).Seats,
         players = tie.Ids.Select((id, i) => new { id, stopped = tie.StopOf(i) != null, ms = client.Slot?.Id == id ? tie.StopOf(i) : null }),
     };
 
@@ -577,7 +655,8 @@ public sealed class Room(Storage storage)
         if (match is { } m)
         {
             client.Send(RoundStart(m));
-            client.Send(new { type = "hazards", list = m.World.Visible });
+            if (m.Drawing is { } d && Array.IndexOf(m.Slots, client.Slot) is >= 0 and var i && d.Drawn(i)) client.Send(DrawnBy(m, d, i, client));
+            if (m.World != null) client.Send(new { type = "hazards", list = m.World.Visible });
             if (m.Tie != null) client.Send(TieState(m, m.Tie, client));
         }
         else if (lastResult != null) client.Send(lastResult);

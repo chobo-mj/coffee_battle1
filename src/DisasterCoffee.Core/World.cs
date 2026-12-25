@@ -31,7 +31,7 @@ public sealed record PublicObservation(int Tick, double W, double H, Actor Self,
 public sealed record RankEntry(string Id, int Damage, bool Penalty, bool Tied, IReadOnlyDictionary<HazardKind, int> Causes, int Handovers);
 
 /// <summary>순수 게임 시뮬레이션. 시계·네트워크·파일을 모르고 Step()마다 1/30초씩 진행한다.</summary>
-public sealed class World
+public sealed class World : IRound
 {
     readonly MatchConfig config;
     readonly List<Hazard> schedule;
@@ -333,23 +333,16 @@ public sealed class World
         a.InvulnerableUntil = a.GhostUntil = Tick + Rules.RespawnInvulnerable;
     }
 
-    /// <summary>담당 경계에 걸려 7초 맞추기로 가려야 하는 참가자. 없으면 비어 있다.</summary>
-    public IReadOnlyList<string> TieGroup()
-    {
-        var damages = Actors.Select(a => a.Damage).OrderDescending().ToArray();
-        var k = config.PenaltyCount;
-        return damages[k - 1] != damages[k] ? [] : [.. Actors.Where(a => a.Damage == damages[k]).Select(a => a.Id)];
-    }
+    public IReadOnlyList<(string Id, int Damage)> Standing => [.. Actors.Select(a => (a.Id, a.Damage))];
 
-    /// <summary>누적 피해 내림차순. 담당 경계의 동점은 7초 맞추기 결과로, 그래도 같으면 전용 난수로 가른다. 여러 번 불러도 결과는 하나다.</summary>
+    /// <summary>여러 번 불러도 결과는 하나다.</summary>
     public IReadOnlyList<RankEntry> Ranking(TieBreak? tie = null)
     {
         if (!Finished) throw new InvalidOperationException("아직 경기 중");
-        if (ranking != null) return ranking;
-        var order = Actors.ToList();
-        tieRng.Shuffle(order);
-        var tied = TieGroup();
-        order = [.. order.OrderByDescending(a => a.Damage).ThenByDescending(a => tie != null && tied.Contains(a.Id) ? tie.Miss(a.Id) : 0)];
-        return ranking = [.. order.Select((a, i) => new RankEntry(a.Id, a.Damage, i < config.PenaltyCount, tied.Contains(a.Id), a.Causes, a.Handovers))];
+        return ranking ??= [.. Standings.Order(this, config.PenaltyCount, tieRng, tie).Select(x =>
+        {
+            var a = Actors.First(a => a.Id == x.Id);
+            return new RankEntry(a.Id, a.Damage, x.Penalty, x.Tied, a.Causes, a.Handovers);
+        })];
     }
 }

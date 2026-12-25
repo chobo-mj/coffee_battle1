@@ -143,6 +143,38 @@ input[type=range] { padding: 0; border: 0; accent-color: var(--coral); }
 .contender.self { border-color: var(--gold); }
 .contender.done { background: var(--mint); } .contender.done small { color: #fff; }
 .contenders.many .contender { padding: 2px 8px; font-size: 14px; border-width: 2px; } .contenders.many .face { width: 36px; height: 36px; }
+.shapegame { position: absolute; inset: 0; z-index: 4; background: #3a2119; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 20px; align-items: center; padding: 12px 20px; }
+.shapegame.hurry { animation: hurry 1s infinite; } .shapegame.calm { animation: none; }
+@keyframes hurry { 0%, 70%, 100% { background: #3a2119; } 15% { background: #7a2a1e; } }
+.shapeside { display: grid; gap: 8px; justify-items: center; text-align: center; min-width: 0; }
+.shapeside h2 { font-size: 30px; } .shapeside p, .shapeside h4 { margin: 0; } .shapehint { font-size: 20px; color: #ffdfa8; min-height: 3em; }
+.shapecount { font-size: clamp(120px, 19vw, 280px); line-height: 1; color: var(--gold); } .shapecount.hurry { color: var(--coral); }
+.shapeside .target { font-size: clamp(56px, 6.5vw, 100px); line-height: 1; color: #fff; white-space: nowrap; }
+.twist { background: var(--coral-d); border-radius: 12px; padding: 4px 14px; }
+.shapestage { position: relative; } .shapestage .bigtext { font-size: 30vh; }
+.mypoints { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: grid; justify-items: center; padding: 6px 26px 10px; border: 4px solid var(--ink); border-radius: 18px; background: var(--gold); color: var(--ink); white-space: nowrap; pointer-events: none; }
+.mypoints.top { top: 14px; bottom: auto; } .mypoints b { font-size: 60px; line-height: 1.1; font-weight: normal; } .mypoints span { font-size: 20px; }
+.shapestage .bigtext.faint { opacity: .28; }
+.paper { display: block; width: min(calc(100vh - 24px), 58vw); aspect-ratio: 1; border: 4px solid var(--ink); border-radius: 18px; cursor: crosshair; touch-action: none; }
+.drawers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; max-height: 76vh; overflow: hidden; }
+.drawers li { display: flex; align-items: center; gap: 4px; border: 2px solid #8a6a58; border-radius: 9px; padding: 0 7px; font-size: 14px; opacity: .6; }
+.drawers .face { width: 24px; height: 24px; } .drawers .done { background: var(--mint); opacity: 1; } .drawers .self { border-color: var(--gold); }
+.shapeside button { background: #5e3c2f; border-color: #8a6a58; font-size: 14px; }
+.noview > .hud, .noview > .bigtext, .noview > canvas, .noview > .edge { display: none; }
+.drawing { width: 150px; height: 150px; background: #fffdf8; border-radius: 12px; }
+.drawing polyline { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.drawing .ideal { stroke: #f2a08f; stroke-width: 2px; stroke-dasharray: 4 5; } .drawing .stroke { stroke: #4a2c20; stroke-width: 3px; }
+.winners.many .drawing { width: 64px; height: 64px; }
+.gallery { list-style: none; margin: 0; padding: 4px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: min(1280px, 96vw); max-height: 48vh; overflow: auto; }
+.gallery li { display: grid; justify-items: center; width: 88px; border-radius: 10px; padding: 4px; background: #5e3c2f; font-size: 13px; line-height: 1.25; }
+.gallery .drawing { width: 60px; height: 60px; } .gallery span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery.few li { width: 124px; font-size: 16px; } .gallery.few .drawing { width: 92px; height: 92px; }
+.gallery.many { gap: 5px; } .gallery.many li { width: 69px; font-size: 11px; padding: 3px; } .gallery.many .drawing { width: 44px; height: 44px; }
+.gallery b { color: var(--gold); font-weight: normal; font-size: 15px; } .gallery.many b { font-size: 12px; } .gallery .danger { background: var(--coral-d); } .gallery .self { outline: 2px solid var(--gold); }
+.asked { background: var(--coral-d); border-radius: 12px; padding: 4px 14px; margin-left: 14px; font-size: 20px; vertical-align: middle; display: inline-block; }
+/* 각도기는 돌린 각도까지 한 줄 더 있어서 자리를 넓힌다 */
+.dial .winners:not(.many) .drawing { width: 100px; height: 100px; } .dial .gallery { max-height: 60vh; }
+#settings { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; } #settings .field { grid-column: span 2; } #settings .half { grid-column: span 1; }
 .proof { font-size: 13px; color: #d9c0ad; max-width: 860px; }
 .proof code { word-break: break-all; user-select: all; }
 .result .row button { font-size: 20px; }
