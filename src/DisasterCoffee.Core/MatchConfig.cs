@@ -3,7 +3,7 @@ using System.Text;
 
 namespace DisasterCoffee.Core;
 
-public enum GameKind { Disaster, Shape }
+public enum GameKind { Disaster, Shape, Race }
 public enum Shape { Circle, Square, Line, Angle }
 public enum Difficulty { Easy, Normal, Hard }
 public enum CollisionMode { None, Weak, Normal, Strong }
@@ -11,7 +11,7 @@ public enum AiLevel { Novice, Normal, Expert }
 
 public sealed record MatchConfig
 {
-    public const string RulesVersion = "4";
+    public const string RulesVersion = "5";
 
     public GameKind Game { get; init; } = GameKind.Disaster;
     public int DurationSeconds { get; init; } = 60;

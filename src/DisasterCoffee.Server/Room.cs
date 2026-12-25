@@ -60,6 +60,13 @@ public sealed class Room(Storage storage)
     /// <summary>마지막에 낸 사람도 자기 점수를 볼 수 있게 결과로 넘어가기 전에 머무는 시간.</summary>
     const int DrawingShowMs = 2500;
 
+    /// <summary>경마에서 탈것을 고르는 시간과, 모두 고른 뒤 바꿀 수 있게 남겨 두는 시간.</summary>
+    const int PickMs = 20000, PickedMs = 2500;
+    /// <summary>막판 접전을 보여주는 속도.</summary>
+    const double SlowMotion = .35;
+    /// <summary>담당이 정해진 순간을 보여주는 시간.</summary>
+    const int RaceShowMs = 2500;
+
     sealed record Match(string RoundId, IRound Game, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
     {
         /// <summary>재난 커피일 때만 있다.</summary>
@@ -69,6 +76,17 @@ public sealed class Room(Storage storage)
         public double DrawingMs => Stopwatch.GetElapsedTime(StartedAt).TotalMilliseconds - DrawingLeadMs;
         /// <summary>도형 그리기를 마감한 시각. 그 뒤로는 그림을 받지 않는다.</summary>
         public double? DrawingClosedMs;
+        /// <summary>경마일 때만 있다.</summary>
+        public RaceGame? Race => Game as RaceGame;
+        public double PickLeftMs = PickMs;
+        /// <summary>탈것 고르기를 마감한 시각. 여기서부터 출발 신호까지 센다.</summary>
+        public long? RaceAt;
+        /// <summary>출발 신호부터 지난 시간. 출발 전에는 음수다.</summary>
+        public double RaceMs => Stopwatch.GetElapsedTime(RaceAt!.Value).TotalMilliseconds - RaceGame.CountdownTicks * 1000 / Rules.Hz;
+        public long RaceClock;
+        /// <summary>느린 화면을 반영해 지금까지 진행했어야 하는 틱 수.</summary>
+        public double RaceDue;
+        public long? RaceDecidedAt;
         public int Announced;
         public TieBreak? Tie;
         public long TieAt;
@@ -262,6 +280,31 @@ public sealed class Room(Storage storage)
         }
     }
 
+    /// <summary>경마의 조작. 고르기는 시작 전에, 나머지는 달리는 동안만 통한다.</summary>
+    public void RaceAct(Client client, string action, int value)
+    {
+        lock (gate)
+        {
+            if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Race: { } race, Tie: null } m) return;
+            var i = Array.IndexOf(m.Slots, s);
+            if (i < 0) return;
+            s.LastSeen = Stopwatch.GetTimestamp();
+            if (action == "pick")
+            {
+                if (m.RaceAt == null && race.Pick(i, value)) Broadcast(new { type = "picked", s.Id, ride = value });
+                return;
+            }
+            if (m.RaceAt == null) return;
+            switch (action)
+            {
+                case "boost": race.Start(i, Math.Clamp(value, (int)m.RaceMs - TieLagMs, (int)m.RaceMs)); break;
+                case "steer": race.Steer(i, value); break;
+                case "use": race.Use(i); break;
+                case "cheer": race.Cheer(i); break;
+            }
+        }
+    }
+
     /// <summary>멈췄다는 사실만 모두에게 알리고, 기록은 본인에게만 먼저 알린다.</summary>
     void Stopped(TieBreak tie, int i)
     {
@@ -378,7 +421,12 @@ public sealed class Room(Storage storage)
             var ids = playing.Select(s => s.Id).ToArray();
             var seed = NewSeed();
             var roundId = Guid.NewGuid().ToString("N");
-            IRound game = config.Game == GameKind.Shape ? new ShapeGame(config, ids, seed) : new World(config, ids, seed);
+            IRound game = config.Game switch
+            {
+                GameKind.Shape => new ShapeGame(config, ids, seed),
+                GameKind.Race => new RaceGame(config, ids, seed),
+                _ => new World(config, ids, seed),
+            };
             var now = Stopwatch.GetTimestamp();
             for (var i = 0; i < playing.Length; i++)
             {
@@ -454,6 +502,11 @@ public sealed class Room(Storage storage)
                 DrawingTick(m, m.Drawing);
                 return;
             }
+            if (m.Race != null)
+            {
+                RaceTick(m, m.Race);
+                return;
+            }
             var world = m.World!;
             var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt).TotalSeconds * Rules.Hz);
             if (due - world.Tick > 2 * Rules.Hz)
@@ -492,7 +545,7 @@ public sealed class Room(Storage storage)
         foreach (var c in Everyone()) c.Send(TieState(m, m.Tie, c));
     }
 
-    /// <summary>끊겼거나 자동 플레이라서 AI가 대신해야 하는 자리인가 (7초 맞추기, 도형 그리기)</summary>
+    /// <summary>끊겼거나 자동 플레이라서 AI가 대신해야 하는 자리인가 (7초 맞추기, 도형 그리기, 경마)</summary>
     static bool Away(Slot s) => s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
 
     /// <summary>냈다는 사실만 모두에게 알리고, 점수는 본인에게만 먼저 알린다.</summary>
@@ -516,6 +569,48 @@ public sealed class Room(Storage storage)
         for (var i = 0; i < m.Slots.Length; i++)
             if (Away(m.Slots[i]) && drawing.AiStep(i, ms)) Drawn(m, drawing, i);
         if (drawing.AllDrawn || ms > ShapeGame.DrawMs + DrawingGraceMs) m.DrawingClosedMs = ms;
+    }
+
+    void RaceTick(Match m, RaceGame race)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (m.RaceAt == null)
+        {
+            var ms = Stopwatch.GetElapsedTime(m.StartedAt).TotalMilliseconds;
+            // 사람이 모두 골랐으면 더 기다리지 않는다.
+            if (!m.Slots.Where((s, i) => !Away(s) && race.Racers[i].Ride < 0).Any()) m.PickLeftMs = Math.Min(m.PickLeftMs, ms + PickedMs);
+            if (ms < m.PickLeftMs) return;
+            race.ClosePicks();
+            m.RaceAt = m.RaceClock = now;
+            Broadcast(new { type = "rides", rides = race.Racers.Select(r => r.Ride), startIn = (int)-m.RaceMs });
+            return;
+        }
+        if (m.RaceDecidedAt is { } decided)
+        {
+            if (Stopwatch.GetElapsedTime(decided).TotalMilliseconds > RaceShowMs) FinishOrTie(m);
+            return;
+        }
+        m.RaceDue += Stopwatch.GetElapsedTime(m.RaceClock, now).TotalSeconds * Rules.Hz * (race.Slow ? SlowMotion : 1);
+        m.RaceClock = now;
+        var behind = m.RaceDue - (race.Tick + RaceGame.CountdownTicks);
+        if (behind > 2 * Rules.Hz)
+        {
+            Finish("서버 지연으로 무효");
+            return;
+        }
+        var steps = Math.Min(3, (int)behind);
+        if (steps <= 0) return;
+        for (var n = 0; n < steps; n++)
+        {
+            for (var i = 0; i < m.Slots.Length; i++)
+                if (Away(m.Slots[i])) race.AiStep(i);
+            race.Step();
+        }
+        var events = race.TakeEvents();
+        if (events.Count > 0) Broadcast(new { type = "race", list = events });
+        var data = RaceSnapshot(race, [.. m.Slots.Select(Away)]);
+        foreach (var c in Everyone()) c.SendSnapshot(data);
+        if (race.Decided) m.RaceDecidedAt = now;
     }
 
     void TieTick(Match m, TieBreak tie)
@@ -565,11 +660,13 @@ public sealed class Room(Storage storage)
             seed,
             commit = m.Commit,
             configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
+            game = m.Config.Game,
             target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
                 r.Id, name = names[r.Id], skin = IndexOf(r),
                 r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
+                ride = m.Race is { } race ? Vehicle.All[race.Racers[IndexOf(r)].Ride] is var v ? new { v.Key, v.Name } : null : null, timeMs = m.Race?.TimeOf(IndexOf(r)),
                 score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
             }),
         };
@@ -604,6 +701,33 @@ public sealed class Room(Storage storage)
         return data;
     }
 
+    /// <summary>
+    /// 경마 이진 스냅샷: [2][tick i16][n u8][느린 화면 1, 확정 2][결승선*10 u16] 뒤에 참가자당 8바이트
+    /// [x*20 u16][길*50 u8][겪는 일 u8][돌발 행동 번호 u8][상태 비트][아이템 | 개수*16][등수].
+    /// </summary>
+    public static byte[] RaceSnapshot(RaceGame g, bool[] ai)
+    {
+        var data = new byte[7 + g.Racers.Length * 8];
+        data[0] = 2;
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(1), (short)g.Tick);
+        data[3] = (byte)g.Racers.Length;
+        data[4] = (byte)((g.Slow ? 1 : 0) | (g.Decided ? 2 : 0));
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(5), (ushort)Math.Round(g.Finish * 10));
+        for (var i = 0; i < g.Racers.Length; i++)
+        {
+            var (r, o) = (g.Racers[i], 7 + i * 8);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(o), (ushort)Math.Round(r.X * 20));
+            data[o + 2] = (byte)Math.Round(r.Y * 50);
+            data[o + 3] = (byte)r.Fate;
+            data[o + 4] = (byte)Math.Max(0, r.Antic);
+            data[o + 5] = (byte)((g.Tick < r.BoostUntil ? 1 : 0) | (r.Shield ? 2 : 0) | (g.Tick < r.FogUntil ? 4 : 0) | (g.Tick < r.FlyUntil ? 8 : 0)
+                | (r.Cheered ? 16 : 0) | (g.Tick < r.SafeUntil ? 32 : 0) | (ai[i] ? 64 : 0));
+            data[o + 6] = (byte)((int)r.Item | r.ItemCount << 4);
+            data[o + 7] = (byte)r.Place;
+        }
+        return data;
+    }
+
     // ───────── 알림 ─────────
 
     IEnumerable<Client> Everyone() => slots.Where(s => s.Client != null).Select(s => s.Client!).Union(watchers);
@@ -613,7 +737,20 @@ public sealed class Room(Storage storage)
         foreach (var c in Everyone()) c.Send(message);
     }
 
-    static object RoundStart(Match m) => m.Drawing is { } drawing ? new
+    static object RoundStart(Match m) => m.Race is { } race ? new
+    {
+        type = "start",
+        roundId = m.RoundId,
+        commit = m.Commit,
+        config = m.Config,
+        pickIn = (int)(m.PickLeftMs - Stopwatch.GetElapsedTime(m.StartedAt).TotalMilliseconds),
+        startIn = m.RaceAt == null ? (int?)null : (int)-m.RaceMs,
+        vehicles = Vehicle.All.Select(v => new { v.Key, v.Name, v.About, stats = new[] { v.Speed, v.Accel, v.Stability, v.Boost, v.Luck, v.Quirk }, antics = v.Antics.Select(a => a.Text) }),
+        lanes = RaceGame.Lanes,
+        finish = race.Finish,
+        race.Boxes, race.Cones, race.Ices,
+        actors = m.Slots.Select((s, i) => new { s.Id, s.Name, ride = race.Racers[i].Ride }),
+    } : m.Drawing is { } drawing ? (object)new
     {
         type = "start",
         roundId = m.RoundId,

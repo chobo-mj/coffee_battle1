@@ -2,8 +2,9 @@ using System.Diagnostics;
 using DisasterCoffee.Core;
 
 if (args is ["sim", ..]) return Simulation.Run(args.Length > 1 ? int.Parse(args[1]) : 200);
+if (args is ["race", ..]) return RaceSimulation.Run(Arg(1, 2000));
 if (args is ["load", var url, ..]) return await Load.Run(url, Arg(2, 50), Arg(3, 30), Arg(4, 2));
-Console.Error.WriteLine("Runner sim [판수=200]\nRunner load <방장 주소(#키 포함)> [참가자=50] [초=30] [판수=2]");
+Console.Error.WriteLine("Runner sim [판수=200]\nRunner race [판수=2000]\nRunner load <방장 주소(#키 포함)> [참가자=50] [초=30] [판수=2]");
 return 1;
 
 int Arg(int i, int fallback) => args.Length > i ? int.Parse(args[i]) : fallback;

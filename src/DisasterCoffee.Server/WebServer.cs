@@ -233,6 +233,9 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
                 case "auto": room.SetAuto(client, m.GetProperty("on").GetBoolean()); break;
                 case "stop": room.StopTimer(client, m.GetProperty("ms").GetInt32()); break;
                 case "draw": room.Draw(client, [.. m.GetProperty("points").EnumerateArray().Select(p => p.GetInt32())]); break;
+                case "pick" or "steer" or "use" or "cheer" or "boost":
+                    room.RaceAct(client, Text(m, "type")!, m.TryGetProperty("value", out var value) ? value.GetInt32() : 0);
+                    break;
                 case "ping":
                     client.Rtt = Math.Clamp(m.GetProperty("rtt").GetInt32(), -1, 9999);
                     client.Send(new { type = "pong", t = m.GetProperty("t").GetDouble() });

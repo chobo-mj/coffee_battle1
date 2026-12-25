@@ -291,6 +291,44 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
     }
 
+    [Fact] // 말도 안 되는 경마: 고르기 → 출발 → 결승. 조작은 정해진 때만 통하고, 순위는 서버가 정한다.
+    public async Task Race_runs_from_picking_to_result()
+    {
+        var (h, codes, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { game = "Race" } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Race");
+        using var a = await Join(codes[0]);
+        var token = (await a.Wait("welcome"))!.Value.GetProperty("token").GetString();
+        await h.Send(new { type = "start" });
+        var start = (await a.Wait("start"))!.Value;
+        Assert.Equal(16, start.GetProperty("vehicles").GetArrayLength());
+        Assert.False(start.TryGetProperty("startIn", out _));
+        await a.Send(new { type = "pick", value = 99 });                      // 없는 탈것
+        await a.Send(new { type = "steer", value = 1 });                      // 아직 달리기 전
+        await a.Send(new { type = "pick", value = 3 });
+        Assert.Equal(3, (await a.Wait("picked"))!.Value.GetProperty("ride").GetInt32());
+        var rides = (await a.Wait("rides", null, 8000))!.Value;               // 사람이 모두 골랐으니 20초를 다 기다리지 않는다
+        Assert.Equal(3, rides.GetProperty("rides")[0].GetInt32());
+        await Task.Delay(rides.GetProperty("startIn").GetInt32() + 100);
+        await a.Send(new { type = "boost", value = 60 });
+        var began = await a.Wait("race", m => m.GetProperty("list").EnumerateArray().Any(e => e.GetProperty("kind").GetString() == "start" && e.GetProperty("who").GetInt32() == 0));
+        Assert.Contains(began!.Value.GetProperty("list").EnumerateArray(), e => e.TryGetProperty("text", out var t) && t.GetString()!.Contains("출발"));
+        await a.Send(new { type = "cheer" });
+        await a.Wait("race", m => m.GetProperty("list").EnumerateArray().Any(e => e.GetProperty("kind").GetString() == "cheer" && e.GetProperty("who").GetInt32() == 0));
+        await a.Wait("snapshot");
+        Assert.Equal((2, 3), (a.Snapshot![0], a.Snapshot[3]));
+        Assert.Equal(7 + 3 * 8, a.Snapshot.Length);
+        a.Dispose();                                                          // 끊기면 AI가 이어서 달린다
+        using var again = await Hello(new { type = "hello", v = 1, token });
+        var back = (await again.Wait("start"))!.Value;
+        Assert.True(back.GetProperty("startIn").GetInt32() < 0 && back.GetProperty("actors")[0].GetProperty("ride").GetInt32() == 3);
+        var r = (await h.Wait("result", null, 110_000))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
+        Assert.Equal([3, 2, 1], r.Select(x => x.GetProperty("damage").GetInt32()));
+        Assert.True(r[0].GetProperty("penalty").GetBoolean() && !r[0].TryGetProperty("timeMs", out _) && r[2].GetProperty("timeMs").GetInt32() > 20_000);
+        Assert.Contains(r, x => x.GetProperty("ride").GetProperty("key").GetString() == "duck");
+        h.Dispose();
+    }
+
     [Fact] // 도형 그리기: 서버가 채점하고, 안 그린 사람은 0점, 빠진 사람은 AI가 그린다.
     public async Task Shape_game_runs_from_start_to_result()
     {

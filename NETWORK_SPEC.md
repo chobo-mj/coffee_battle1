@@ -21,6 +21,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | C→S auto | on | 본인 자동/직접 전환 |
 | C→S stop | ms | 7초 맞추기에서 자기 타이머 정지. 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |
 | C→S draw | points(x, y 번갈아, 0~1000 정수) | 도형 그리기에서 자기 그림, 시작 뒤 첫 번째만 인정. 점수는 서버가 계산 |
+| C→S pick / steer / boost / use / cheer | value(탈것 번호, 방향 ±1, 출발 신호와의 차이 ms) | 경마 조작. pick은 고르는 동안, 나머지는 달리는 동안만. boost는 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |
 | C→S ping | t, rtt | pong으로 RTT 추정 |
 | S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송 |
 | S→C lobby | phase, slots, config | 변경 시 |
@@ -29,6 +30,10 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 벌점, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
 | S→C start(도형) | config, startIn, drawMs, minLength, target(각도기), phase, actors(drawn) | 도형 그리기 시작 또는 재접속 |
 | S→C drawn | id, score/angle(본인에게만) | 누군가 그림을 냈을 때. 남의 점수는 결과의 score, stroke, ideal, angle(각도기)로만 공개 |
+| S→C start(경마) | pickIn, startIn(고르기가 끝났으면), vehicles, lanes, finish, boxes, cones, ices, actors(ride) | 경마 시작 또는 재접속. 돌발 사건 일정은 보내지 않는다 |
+| S→C picked / rides | id, ride / rides, startIn | 누가 무엇을 골랐는지, 마감과 출발까지 남은 시간 |
+| S→C race | list(kind, who, target, text, id, x, lane) | 아이템·응원·돌발 사건처럼 화면에 보여줄 일 |
+| S→C 이진 스냅샷(경마) | [2][tick i16][n u8][느린 화면/확정 비트][결승선 u16] + 참가자당 8바이트(x u16, 길, 겪는 일, 돌발 행동, 상태 비트, 아이템, 등수) | 30Hz(느린 화면에서는 약 10Hz). 50명 407바이트 |
 | S→C tiebreak | startIn, target, limit, ignore, penalty, players | 담당 경계 동점일 때, 재접속 시 재전송 |
 | S→C stopped | id, ms(본인에게만) | 누군가 멈췄을 때 |
 | S→C result | ranking, seed, commit, configHash, voidReason | 확정 결과 하나, 재접속 시 재전송 |

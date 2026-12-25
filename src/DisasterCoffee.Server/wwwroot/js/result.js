@@ -3,6 +3,7 @@ import { face } from "./art.js";
 import { play, bgm } from "./sound.js";
 import { seconds } from "./tiebreak.js";
 import { drawing, points } from "./shape.js";
+import { raceIcon } from "./race.js";
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -16,11 +17,12 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
   const box = el("div", "result"), title = el("h2"), stage = el("div", "winners");
   let skip = !drama || calm;
   const losers = r.ranking.filter(x => x.penalty);
-  const many = losers.length > 3, shapes = r.ranking.some(x => x.score != null);
+  const many = losers.length > 3, race = r.game === "Race", shapes = r.ranking.some(x => x.score != null);
   const made = x => r.target && x.angle != null ? ` (${x.angle}°)` : "";
+  const time = x => x.timeMs == null ? "도착 못 함" : `${(x.timeMs / 1000).toFixed(2)}초`;
   const badge = (x, pose, note) => {
     const w = el("div", "winner");
-    w.append(shapes ? drawing(x) : face(x.skin, pose), el("span", "", x.name));
+    w.append(shapes ? drawing(x) : face(x.skin, pose), ...(race ? [raceIcon(`v_${x.ride.key}`)] : []), el("span", "", x.name));
     if (note) w.append(el("small", "", note));
     return w;
   };
@@ -49,12 +51,13 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
     if (r.target) title.append(el("span", "asked", `제시한 각도 ${r.target}°`));
     box.classList.toggle("dial", !!r.target);
     stage.classList.toggle("many", many);
-    stage.replaceChildren(...losers.map(x => badge(x, "k", `${shapes ? points(x) + made(x) : `벌점 ${x.damage}점`}${x.tied ? ` (7초 맞추기 ${record(x)}${miss(x)})` : ""}`)));
+    stage.replaceChildren(...losers.map(x => badge(x, "k", `${shapes ? points(x) + made(x) : race ? `${x.ride.name} 타고 ${x.damage}등` : `벌점 ${x.damage}점`}${x.tied ? ` (7초 맞추기 ${record(x)}${miss(x)})` : ""}`)));
     play("win");
     bgm("lobby");
     const list = el("ol", "ranks");
     list.append(...r.ranking.map((x, i) => {
       const li = el("li", (x.penalty ? "danger " : "") + (x.id === myId ? "self" : ""));
+      if (race) { const name = el("span", "", x.name + (x.tied ? ` (${record(x)})` : "")); name.prepend(raceIcon(`v_${x.ride.key}`, 52)); li.append(el("b", "", `${x.damage}등`), name, el("b", "", time(x))); return li; }
       li.append(el("b", "", i + 1), el("span", "", x.name + (x.tied ? ` (${record(x)})` : "") + (x.handovers ? " (자동 전환 있음)" : "")), el("b", "", `${x.damage}점`));
       return li;
     }));

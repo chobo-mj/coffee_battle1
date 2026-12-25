@@ -85,18 +85,31 @@ al = np.clip((al - 40) * 255 / 215, 0, 255)
 rgb = row / np.maximum(row.max(2, keepdims=True), 1) * 255
 frames["beam"] = small(Image.fromarray(np.dstack([rgb, al]).clip(0, 255).astype(np.uint8), "RGBA"), (120, 48))
 
-W, x, y, h, m = 1232, 0, 0, 0, {}
-order = sorted(frames, key=lambda n: -frames[n].height)
-pos = {}
-for n in order:
-    im = frames[n]
-    if x + im.width + 2 > W: x, y, h = 0, y + h + 2, 0
-    pos[n] = (x, y); x += im.width + 2; h = max(h, im.height)
-atlas = Image.new("RGBA", (W, y + h))
-for n in order:
-    atlas.paste(frames[n], pos[n]); m[n] = [*pos[n], *frames[n].size]
-atlas.save(f"{out}/atlas.webp", quality=84, alpha_quality=90, method=6)
-json.dump(m, open(f"{out}/atlas.json", "w"), separators=(",", ":"))
+
+def pack(frames, W, name):
+    x, y, h, m = 0, 0, 0, {}
+    order = sorted(frames, key=lambda n: -frames[n].height)
+    pos = {}
+    for n in order:
+        im = frames[n]
+        if x + im.width + 2 > W: x, y, h = 0, y + h + 2, 0
+        pos[n] = (x, y); x += im.width + 2; h = max(h, im.height)
+    atlas = Image.new("RGBA", (W, y + h))
+    for n in order:
+        atlas.paste(frames[n], pos[n]); m[n] = [*pos[n], *frames[n].size]
+    atlas.save(f"{out}/{name}.webp", quality=84, alpha_quality=90, method=6)
+    json.dump(m, open(f"{out}/{name}.json", "w"), separators=(",", ":"))
+
+
+pack(frames, 1232, "atlas")
+
+# 말도 안 되는 경마: 탈것(v_)과 아이템·장애물(i_). 경마를 할 때만 받는다.
+race = {f"v_{k}": tight(key(f"v_{k}"), 220) for k in "chair snail robot duck banana horse cart toilet carpet dog washer bed stroller rocket fish ostrich".split()}
+race["v_stroller"] = race["v_stroller"].transpose(Image.FLIP_LEFT_RIGHT)
+race |= {f"i_{k}": tight(key(f"i_{k}"), 130) for k in "espresso coldbrew umbrella teleport ice meeting fog swap box cone ufo".split()}
+race["i_cheer"] = tight(key("i_cheer2"), 130)
+pack(race, 1232, "race")
+Image.open(f"{src}/r_bg.png").convert("RGB").save(f"{out}/race-bg.webp", quality=76, method=6)
 
 Image.open(f"{src}/hero.png").convert("RGB").save(f"{out}/hero.webp", quality=74, method=6)
 # 이음매가 보이지 않도록 네 귀퉁이를 섞어 반복 가능한 무늬로 만든다.
