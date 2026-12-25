@@ -38,18 +38,14 @@ jobs:
             grep "$port 포트를 열지 못했어요" smoke/error.txt
           done
       - name: 경기 중에 창을 닫아도 기록이 남는지 확인
-        shell: pwsh
         run: |
-          $others = (Get-Process | Where-Object MainWindowHandle -ne 0).Id
-          $server = Start-Process smoke/DisasterCoffee.exe '--no-browser --port 8081 --data smoke/close' -RedirectStandardOutput smoke/close.txt -PassThru
-          for ($i = 0; $i -lt 30 -and -not $url; $i++) { Start-Sleep 1; $url = (Select-String 'http\S+host#\w+' smoke/close.txt).Matches.Value }
-          Start-Process dotnet "run -c Release --no-build --project tools/Runner -- load $url 5 60 1" -NoNewWindow -RedirectStandardOutput smoke/load.txt -RedirectStandardError smoke/load-error.txt
-          Start-Sleep 15
-          # 콘솔 창은 게임이 아니라 conhost나 Windows Terminal이 띄우므로, 새로 생긴 창을 찾아 닫는다.
-          Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -notin $others } | ForEach-Object { "닫는 창: $($_.ProcessName)"; $null = $_.CloseMainWindow() }
-          if (-not $server.WaitForExit(10000)) { throw '창을 닫아도 꺼지지 않았어요.' }
-          $status = (Get-Content smoke/close/history.json -Raw | ConvertFrom-Json).status
-          if ($status -ne '서버 종료로 무효') { throw "기록: $status" }
+          # CI에는 창이 뜨지 않는다. 창 없는 콘솔(conhost --headless)은 입력이 끊기면 창을 닫을 때와 같은 신호(CTRL_CLOSE_EVENT)를 보낸다.
+          sleep 25 | timeout 60 conhost.exe --headless cmd.exe //c 'smoke\DisasterCoffee.exe --no-browser --port 8081 --data smoke/close > smoke/close.txt' > /dev/null &
+          for i in $(seq 1 15); do curl -sf http://127.0.0.1:8081/health && break; sleep 1; done
+          url=$(grep -o 'http[^ ]*host#[0-9a-f]*' smoke/close.txt | head -1 | tr -d '\r')
+          dotnet run -c Release --no-build --project tools/Runner -- load "$url" 5 60 1 || true
+          wait
+          jq -r '.[].status' smoke/close/history.json | grep '서버 종료로 무효'
       - uses: actions/upload-artifact@v4
         with:
           name: DisasterCoffee-win-x64
