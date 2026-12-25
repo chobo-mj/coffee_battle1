@@ -24,6 +24,7 @@ input:focus, textarea:focus { border-color: var(--ink); outline: none; }
 .pill { background: var(--paper); border: 2px solid var(--line); border-radius: 99px; padding: 2px 14px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px; }
 .bar h2 { font-size: 28px; color: var(--coral-d); white-space: nowrap; }
+.late { position: absolute; z-index: 6; left: 50%; top: 66px; transform: translateX(-50%); background: var(--ink); color: #fff; border: 3px solid var(--gold); border-radius: 99px; padding: 3px 20px; font-size: 19px; white-space: nowrap; pointer-events: none; }
 .banner { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 22px; border-radius: 99px; z-index: 50; }
 
 .hero { background: url(/assets/hero.webp) center / cover; display: grid; place-items: center end; padding: 24px 9vw; }

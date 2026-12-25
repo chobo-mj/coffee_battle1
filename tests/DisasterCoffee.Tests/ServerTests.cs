@@ -17,6 +17,7 @@ public sealed class ServerTests : IAsyncLifetime
     readonly string dir = Path.Combine(Path.GetTempPath(), "dc-" + Guid.NewGuid().ToString("N"));
     readonly int port = FreePort();
     readonly CancellationTokenSource stop = new();
+    Storage storage = null!;
     Room room = null!;
     WebServer server = null!;
     Thread loop = null!;
@@ -30,7 +31,7 @@ public sealed class ServerTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        room = new Room(new Storage(dir));
+        room = new Room(storage = new Storage(dir));
         room.Load();
         server = new WebServer(room, port, null, null);
         await server.StartLocal();
@@ -43,6 +44,7 @@ public sealed class ServerTests : IAsyncLifetime
         stop.Cancel();
         loop.Join();
         await server.Stop();
+        storage.Dispose();
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
     }
 
@@ -104,9 +106,38 @@ public sealed class ServerTests : IAsyncLifetime
     static string Error(JsonElement? m) => m!.Value.GetProperty("code").GetString()!;
     HistoryEntry Saved()
     {
-        var s = new Storage(dir);
+        Assert.True(storage.Flush());
+        using var s = new Storage(dir);
         s.Load();
         return Assert.Single(s.History);
+    }
+
+    /// <summary>게임 루프를 한 번 세운다. 절전이나 과부하로 서버가 멈춘 것과 같다.</summary>
+    Task Stall(Bot host, int ms)
+    {
+        room.NetworkInfo = () => { Thread.Sleep(Interlocked.Exchange(ref ms, 0)); return new { }; };
+        return host.Send(new { type = "refresh" });
+    }
+
+    /// <summary>화면 앞에 있는 참가자처럼 신호를 계속 보낸다.</summary>
+    static async Task Beat(int ms, params Bot[] bots)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < ms) { foreach (var x in bots) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(Math.Clamp((int)(ms - clock.ElapsedMilliseconds), 1, 100)); }
+    }
+    static object Circle(int r) => new { type = "draw", points = Enumerable.Range(0, 60).SelectMany(i => new[] { (int)(500 + r * Math.Cos(i * Math.Tau / 59)), (int)(500 + r * Math.Sin(i * Math.Tau / 59)) }) };
+
+    /// <summary>세 사람이 들어온 도형 그리기를 시작해 그릴 수 있을 때까지 간다.</summary>
+    async Task<(Bot Host, Bot[] Bots, string[] Ids)> Drawing()
+    {
+        var (h, codes, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { game = "Shape" } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Shape");
+        var bots = new Bot[3];
+        for (var i = 0; i < 3; i++) await (bots[i] = await Join(codes[i])).Wait("welcome");
+        await h.Send(new { type = "start" });
+        await Beat((await bots[0].Wait("start"))!.Value.GetProperty("startIn").GetInt32() + 300, bots);
+        return (h, bots, ids);
     }
 
     [Fact] // NET-01
@@ -336,21 +367,8 @@ public sealed class ServerTests : IAsyncLifetime
     [Fact] // 7초 맞추기 동안에는 동점자만 신호를 보낸다. 그사이 조용한 사람이 자동 플레이로 기록되면 통계에서 빠진다.
     public async Task Playing_by_hand_counts_even_when_others_settle_a_tie()
     {
-        var (h, codes, _) = await Roster(3);
-        await h.Send(new { type = "config", config = new { game = "Shape" } });
-        await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Shape");
-        using var a = await Join(codes[0]);
-        using var b = await Join(codes[1]);
-        using var c = await Join(codes[2]);
-        foreach (var x in new[] { a, b, c }) await x.Wait("welcome");
-        static async Task Beat(int ms, params Bot[] bots)
-        {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < ms) { foreach (var x in bots) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
-        }
-        static object Circle(int r) => new { type = "draw", points = Enumerable.Range(0, 60).SelectMany(i => new[] { (int)(500 + r * Math.Cos(i * Math.Tau / 59)), (int)(500 + r * Math.Sin(i * Math.Tau / 59)) }) };
-        await h.Send(new { type = "start" });
-        await Beat((await a.Wait("start"))!.Value.GetProperty("startIn").GetInt32() + 300, a, b, c);
+        var (h, bots, _) = await Drawing();
+        var (a, b, c) = (bots[0], bots[1], bots[2]);
         await a.Send(Circle(300));
         await b.Send(Circle(30));                              // 너무 작아서 둘 다 0점
         await c.Send(Circle(30));
@@ -359,6 +377,67 @@ public sealed class ServerTests : IAsyncLifetime
         foreach (var x in new[] { b, c }) await x.Send(new { type = "stop", ms = 1200 });
         await h.Wait("result");
         Assert.All(Saved().Rows, x => Assert.False(x.Auto));
+    }
+
+    [Theory] // 서버가 2초 넘게 멈췄다 깨어나면 어느 게임이든 무효다. 그대로 이어 가면 멈춘 동안 한 일이 AI의 것으로 바뀐다.
+    [InlineData("Disaster"), InlineData("Shape"), InlineData("Race"), InlineData("Tie")]
+    public async Task A_long_stall_voids_the_match(string game)
+    {
+        Bot h;
+        if (game == "Tie")
+        {
+            (h, var bots, _) = await Drawing();
+            foreach (var x in bots) await x.Send(Circle(30));  // 너무 작아서 모두 0점
+            await Beat(2000, bots);
+            await h.Wait("tiebreak");
+        }
+        else
+        {
+            (h, _, _) = await Roster(3);
+            await h.Send(new { type = "config", config = new { game } });
+            await h.Send(new { type = "start" });
+            Assert.Equal(game, (await h.Wait("start"))!.Value.GetProperty("config").GetProperty("game").GetString());
+        }
+        await Stall(h, 2300);
+        Assert.Equal("서버 지연으로 무효", (await h.Wait("result"))!.Value.GetProperty("voidReason").GetString());
+        Assert.Equal("서버 지연으로 무효", Saved().Status);
+    }
+
+    [Fact] // 이미 승부가 난 뒤에 멈춘 것은 결과를 바꾸지 않는다.
+    public async Task A_stall_after_the_decision_keeps_the_result()
+    {
+        var (h, bots, ids) = await Drawing();
+        for (var i = 0; i < 3; i++) await bots[i].Send(Circle(i == 1 ? 30 : 300));
+        await bots[2].Wait("drawn", m => m.GetProperty("id").GetString() == ids[2]);
+        await Task.Delay(100);
+        await Stall(h, 2300);
+        var r = (await h.Wait("result"))!.Value;
+        Assert.False(r.TryGetProperty("voidReason", out _));
+        Assert.Equal(ids[1], r.GetProperty("ranking")[0].GetProperty("id").GetString());
+    }
+
+    [Fact] // 서버가 잠깐 멈춘 것은 참가자 탓이 아니다. 그동안 도착한 그림과 누른 시각을 그대로 인정한다.
+    public async Task A_short_stall_is_not_held_against_players()
+    {
+        var (h, bots, ids) = await Drawing();
+        var (a, b, c) = (bots[0], bots[1], bots[2]);
+        await a.Send(Circle(300));
+        await b.Send(Circle(30));
+        await Beat(9300, a, b, c);
+        await Stall(h, 1700);                                  // 9.6초부터 11.3초까지. 그림은 10.8초까지만 받는다.
+        await Beat(400, a, b, c);
+        await c.Send(Circle(30));                              // 10초에 딱 맞춰 냈다
+        Assert.NotNull(await c.Wait("drawn", m => m.GetProperty("id").GetString() == ids[2]));
+
+        await Beat((await b.Wait("tiebreak"))!.Value.GetProperty("startIn").GetInt32() + 6000, b, c);
+        await c.Send(new { type = "stop", ms = 6000 });
+        await Beat(600, b);
+        await Stall(h, 1500);                                  // 6.6초부터 8.1초까지
+        await Beat(400, b);
+        await b.Send(new { type = "stop", ms = 7000 });
+        var r = (await h.Wait("result"))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
+        Assert.Equal(ids[2], r[0].GetProperty("id").GetString());
+        Assert.Equal(7000, r[1].GetProperty("stopMs").GetInt32());
     }
 
     [Fact] // 경마: 고르기 → 출발 → 결승. 조작은 정해진 때만 통하고, 순위는 서버가 정한다.
@@ -394,7 +473,9 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.True(back.GetProperty("startIn").GetInt32() < 0 && back.GetProperty("actors")[0].GetProperty("ride").GetInt32() == 3);
         var r = (await h.Wait("result", null, 110_000))!.Value.GetProperty("ranking").EnumerateArray().ToArray();
         Assert.Equal([3, 2, 1], r.Select(x => x.GetProperty("damage").GetInt32()));
-        Assert.True(r[0].GetProperty("penalty").GetBoolean() && !r[0].TryGetProperty("timeMs", out _) && r[2].GetProperty("timeMs").GetInt32() > 20_000);
+        Assert.True(r[0].GetProperty("penalty").GetBoolean() && r[2].GetProperty("timeMs").GetInt32() > 20_000);
+        // 나머지가 모두 들어온 순간 끝나므로 꼴찌는 기록이 없다. 아주 가끔 그 순간(1/30초)에 함께 들어온다.
+        Assert.True(!r[0].TryGetProperty("timeMs", out var last) || last.GetInt32() >= r[1].GetProperty("timeMs").GetInt32() - 34, last.ToString());
         Assert.Contains(r, x => x.GetProperty("ride").GetProperty("key").GetString() == "duck");
         h.Dispose();
     }
@@ -465,7 +546,8 @@ public sealed class ServerTests : IAsyncLifetime
 
         using var late = await Join(codes[0]);
         Assert.Equal(r.GetProperty("roundId").GetString(), (await late.Wait("result"))!.Value.GetProperty("roundId").GetString());
-        var reopened = new Storage(dir);
+        Assert.True(storage.Flush());
+        using var reopened = new Storage(dir);
         Assert.Equal(5, reopened.Load().Roster.Count);
         Assert.All(Assert.Single(reopened.History).Rows, x => Assert.True(x.Auto));
     }
@@ -492,14 +574,16 @@ public sealed class ServerTests : IAsyncLifetime
     [Fact] // 기본값이 바뀌기 전에 저장된 파일은 명단만 이어 쓰고, 그 뒤로 고친 설정은 유지한다.
     public void Old_settings_start_from_the_new_defaults_once()
     {
-        var d = Path.Combine(dir, "old");
+        using var file = new Storage(Path.Combine(dir, "old"));
         var old = new MatchConfig { DurationSeconds = 30, Ai = AiLevel.Novice };
-        new Storage(d).Save(new(1, old, [new("a", "가", true)]));
-        var s = new Storage(d).Load();
+        file.Save(new(1, old, [new("a", "가", true)]));
+        Assert.True(file.Flush());
+        var s = file.Load();
         Assert.Equal(new MatchConfig(), s.Config);
         Assert.Single(s.Roster);
-        new Storage(d).Save(new(Settings.Current, old, s.Roster));
-        Assert.Equal(old, new Storage(d).Load().Config);
+        file.Save(new(Settings.Current, old, s.Roster));
+        Assert.True(file.Flush());
+        Assert.Equal(old, file.Load().Config);
     }
 
     [Fact] // 처음에는 모두 다른 모습이고, 똑같이 고르면 나중에 고른 사람에게만 장식이 달린다. 고른 모습은 저장된다.
@@ -523,7 +607,9 @@ public sealed class ServerTests : IAsyncLifetime
         await bots[0].Send(new { type = "look", skin = 15, color = 0 });   // 없는 캐릭터는 무시한다.
         await bots[0].Send(new { type = "look", skin = 3, color = 1 });
         Assert.NotNull(await bots[0].Wait("lobby", m => m.GetProperty("slots")[0].GetProperty("look").GetProperty("skin").GetInt32() == 3));
-        Assert.Equal([(3, 1), (14, 3), (14, 3)], new Storage(dir).Load().Roster.Take(3).Select(p => (p.Skin!.Value, p.Color!.Value)));
+        Assert.True(storage.Flush());
+        using var saved = new Storage(dir);
+        Assert.Equal([(3, 1), (14, 3), (14, 3)], saved.Load().Roster.Take(3).Select(p => (p.Skin!.Value, p.Color!.Value)));
         foreach (var b in bots) b.Dispose();
     }
 
@@ -533,16 +619,60 @@ public sealed class ServerTests : IAsyncLifetime
         var d = Path.Combine(dir, "x");
         Directory.CreateDirectory(d);
         File.WriteAllText(Path.Combine(d, "settings.json"), "{oops");
-        var s = new Storage(d);
+        using var s = new Storage(d);
         Assert.Empty(s.Load().Roster);
         Assert.NotNull(s.Warning);
         Assert.Equal("{oops", File.ReadAllText(Path.Combine(d, "settings.json.broken")));
-        var blocked = new Storage(Path.Combine(d, "settings.json", "sub"));
-        blocked.Save(new(1, new(), []));
+
+        var changes = 0;
+        var folder = Path.Combine(d, "settings.json", "sub");  // 파일 아래에는 폴더를 만들 수 없다
+        using var blocked = new Storage(folder) { Changed = () => Interlocked.Increment(ref changes) };
+        Assert.True(blocked.Acquire());                        // 쓸 수 없는 폴더에서도 켜지기는 한다
+        blocked.Save(new(1, new(), [new("a", "가", true)]));
+        Assert.True(SpinWait.SpinUntil(() => blocked.Warning != null, 5000));
         Assert.Contains("실패", blocked.Warning);
         File.Delete(Path.Combine(d, "settings.json"));
-        blocked.Save(new(1, new(), []));
-        Assert.Null(blocked.Warning);                          // 다시 저장되면 경고를 거둔다
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref changes) == 2, 5000));   // 다시 부르지 않아도 스스로 저장하고 경고를 거둔다
+        Assert.Null(blocked.Warning);
+        Assert.Contains("\"id\":\"a\"", File.ReadAllText(Path.Combine(folder, "settings.json")));
+    }
+
+    [Fact] // STORE-01: 백신 등이 잡고 있어 읽지 못한 파일을 빈 내용으로 덮어쓰면 명단과 기록을 모두 잃는다.
+    public void Files_that_cannot_be_read_are_left_alone()
+    {
+        var d = Path.Combine(dir, "held");
+        static HistoryEntry Entry(string id) => new(id, DateTime.UtcNow, "완료", new(), "", "", []);
+        using (var first = new Storage(d))
+        {
+            first.Save(new(Settings.Current, new(), [new("a", "가", true)]));
+            first.Add(Entry("1"));
+        }
+        string Text(string name) => File.ReadAllText(Path.Combine(d, name));
+        var (settings, history) = (Text("settings.json"), Text("history.json"));
+        using var s = new Storage(d);
+        using (File.Open(Path.Combine(d, "settings.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (File.Open(Path.Combine(d, "history.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Empty(s.Load().Roster);
+        Assert.Contains("읽지 못했어요", s.Warning);
+        s.Save(new(Settings.Current, new(), []));
+        s.Add(Entry("2"));
+        Assert.True(s.Flush());
+        Assert.Equal((settings, history), (Text("settings.json"), Text("history.json")));
+        s.ClearHistory();                                      // 모두 지우라고 하면 지운다
+        Assert.True(s.Flush());
+        Assert.Equal("[]", Text("history.json"));
+        Assert.Equal(settings, Text("settings.json"));
+    }
+
+    [Fact] // DEP-02: 둘이 같은 파일에 쓰면 나중에 쓴 쪽이 다른 쪽의 기록을 지운다.
+    public void One_folder_belongs_to_one_program()
+    {
+        using var first = new Storage(dir);
+        using var second = new Storage(dir);
+        Assert.True(first.Acquire());
+        Assert.False(second.Acquire());
+        first.Dispose();
+        Assert.True(second.Acquire());
     }
 
     [Fact]

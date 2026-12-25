@@ -1,6 +1,7 @@
 // 경마. 서버가 보낸 위치를 부드럽게 이어 그리고, 조작은 누른 사실만 보낸다. 판정은 하지 않는다.
 import { art, ready, draw, drawLook } from "./art.js";
 import { play, bgm } from "./sound.js";
+import { lateNotice } from "./late.js";
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -114,6 +115,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
   side.append(...tools);
   alert.hidden = true;
   if (!calm) canvas.classList.add("lively");
+  const late = lateNotice(box);
 
   const now = m.actors.map(() => ({ x: 0, y: 0, place: 1, fate: "Run", antic: 0, item: 0, count: 0 })), marks = m.actors.map(() => ({ from: 0, fate: "Run", seen: 0, turn: 0 }));
   let snaps = [], head = null, finish = m.finish, line = m.finish, slow = false, decided = false, ices = [...m.ices], bits = [], words = [], camera = 0, zoom = 1, ufo = null, beam = null, boosted = false, lastItem = -1, alertTimer, beeped = 9, last = performance.now(), mood = "";
@@ -336,6 +338,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
     advance(dt);
     paint(t, dt);
     hud(t);
+    late.update(snaps.length > 0 && !decided);
   })();
   if (zero != null) begin();
 
@@ -344,6 +347,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
     rides(x) { x.rides.forEach((r, i) => { rides[i] = r; }); zero = performance.now() + x.startIn; begin(); },
     snapshot(v) {
       if (v.getUint8(0) !== 2) return;
+      late.arrived();
       const tick = v.getInt16(1, true), racers = [];
       for (let i = 0, o = 7; i < v.getUint8(3); i++, o += 8) {
         const f = v.getUint8(o + 5), it = v.getUint8(o + 6);
