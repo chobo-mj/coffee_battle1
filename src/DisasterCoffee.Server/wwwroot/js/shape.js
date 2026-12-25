@@ -17,7 +17,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
 
   const box = el("div", "shapegame" + (calm ? " calm" : "")), side = el("div", "shapeside"), right = el("div", "shapeside");
   const canvas = el("canvas", "paper"), count = el("div", "shapecount"), hint = el("p", "shapehint"), big = el("div", "bigtext"), stage = el("div", "shapestage"), mine = el("div", "mypoints");
-  const list = el("ul", "drawers"), rows = new Map(m.actors.map((a, i) => { const li = el("li", (a.drawn ? "done" : "") + (a.id === myId ? " self" : "")); li.append(face(i), el("span", "", a.name)); return [a.id, li]; }));
+  const list = el("ul", "drawers"), rows = new Map(m.actors.map((a, i) => { const li = el("li", (a.drawn ? "done" : "") + (a.id === myId ? " self" : "")); li.append(face(a.look), el("span", "", a.name)); return [a.id, li]; }));
   if (iPlay) list.append(rows.get(myId));   // 나는 항상 맨 앞에
   list.append(...rows.values());
   const twist = [hideLine && "선이 안 보여요", moveCanvas && "종이가 움직여요"].filter(Boolean).join(" · ");

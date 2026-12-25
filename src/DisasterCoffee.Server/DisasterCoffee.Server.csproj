@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DisasterCoffee</AssemblyName>
     <OutputType>Exe</OutputType>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>

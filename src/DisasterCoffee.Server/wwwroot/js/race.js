@@ -1,5 +1,5 @@
-// 말도 안 되는 경마. 서버가 보낸 위치를 부드럽게 이어 그리고, 조작은 누른 사실만 보낸다. 판정은 하지 않는다.
-import { art, ready, draw, skinOf } from "./art.js";
+// 경마. 서버가 보낸 위치를 부드럽게 이어 그리고, 조작은 누른 사실만 보낸다. 판정은 하지 않는다.
+import { art, ready, draw, drawLook } from "./art.js";
 import { play, bgm } from "./sound.js";
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -191,7 +191,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
     g.translate(x + shake, y - lift + bob - size * .35);
     g.scale(flip || .05, 1); g.rotate(turn); g.translate(0, size * .35);
     const [sx, sy, front] = SEAT[v], [, , w, h] = assets.map[`v_${v}`], k = size / Math.max(w, h), rw = size * .62;
-    const rider = () => { const name = `${skinOf(i)}_${pose}`, [, , aw, ah] = art.map[name], rh = rw * ah / aw; draw(g, name, sx * size, -sy * h * k - rh / 2 + rh * .12, rw); };
+    const rider = () => { drawLook(g, m.actors[i].look, pose, sx * size, -sy * h * k - rw * .38, rw); };
     if (front) rider();
     stamp(g, `v_${v}`, 0, 0, size);
     if (!front) rider();
@@ -266,7 +266,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
       const r = now[i], x = a + (b - a) * clamp(r.x / line, 0, 1), s = i === me ? 40 : n > 20 ? 22 : 28;
       if (r.place > n - losers) { g.fillStyle = "#f2644b"; g.beginPath(); g.arc(x, bar, s * .58, 0, 7); g.fill(); }
       else if (i === me) { g.fillStyle = "#ffc83d"; g.beginPath(); g.arc(x, bar, s * .58, 0, 7); g.fill(); }
-      draw(g, `${skinOf(i)}_a`, x, bar, s);
+      drawLook(g, m.actors[i].look, "a", x, bar, s);
     }
   }
 

@@ -1,5 +1,5 @@
 // 경기 화면: 서버 스냅샷을 부드럽게 이어 그리고 HUD를 갱신한다. 판정은 하지 않는다.
-import { art, ready, draw, icon, skinOf, ringOf } from "./art.js";
+import { art, ready, draw, drawLook, icon, COLORS } from "./art.js";
 import { play, bgm, duck, toggleSound, soundLabel } from "./sound.js";
 
 const HZ = 30, STEP = 1000 / HZ, DELAY = 1.6;   // 약 53ms 뒤를 그려 네트워크 흔들림을 흡수한다.
@@ -352,7 +352,7 @@ export class GameView {
     const order = list.map((_, i) => i).sort((a, b) => list[a].y - list[b].y);
     const me = list[this.me], height = 58;
     for (const i of order) {
-      const a = list[i], s = this.actors[i], skin = skinOf(i);
+      const a = list[i], s = this.actors[i], look = this.info.actors[i].look;
       const dx = a.x - (s.x ?? a.x), dy = a.y - (s.y ?? a.y);
       s.x = a.x; s.y = a.y;
       // 짧은 멈춤에 자세가 깜빡이지 않도록 속도를 부드럽게 본다.
@@ -367,7 +367,7 @@ export class GameView {
       g.globalAlpha = 1;
       g.fillStyle = "rgba(60,30,15,.28)";
       g.beginPath(); g.ellipse(a.x, a.y + 10, 15, 6, 0, 0, 7); g.fill();
-      g.lineWidth = i === this.me ? 4 : 2.5; g.strokeStyle = i === this.me ? "#fff" : ringOf(i);
+      g.lineWidth = i === this.me ? 4 : 2.5; g.strokeStyle = i === this.me ? "#fff" : COLORS[look.color][0];
       g.beginPath(); g.ellipse(a.x, a.y + 10, 17, 7.5, 0, 0, 7); g.stroke();
       if (i === this.me) { g.lineWidth = 2; g.strokeStyle = "#f2644b"; g.beginPath(); g.ellipse(a.x, a.y + 10, 20, 9.5, 0, 0, 7); g.stroke(); }
       if (a.dash && !this.calm) s.trail.push({ x: a.x, y: a.y, t: tick });
@@ -384,8 +384,7 @@ export class GameView {
         g.translate(x, y + 13 - bob - jump);
         if (since < 14) g.rotate(s.kick * .35 * (1 - since / 14));
         g.scale(flip * (a.dash ? 1.12 : 1) * (1 + squash), breathe * (a.dash ? .92 : 1) * (1 - squash));
-        draw(g, `${skin}_${pose}`, 0, -height / 2, height);
-        if (white > 0) { g.globalAlpha = white; draw(g, `${skin}_${pose}`, 0, -height / 2, height, undefined, art.white); }
+        drawLook(g, look, pose, 0, -height / 2, height, white);
         g.restore();
       };
       for (const p of s.trail) put(p.x, p.y, .25 * (1 - (tick - p.t) / 7));
@@ -398,7 +397,7 @@ export class GameView {
       const a = list[i], mine = i === this.me;
       this.drawGauge(a, i, tick, mine, crowd);
       if (!mine && crowd && me && Math.hypot(a.x - me.x, a.y - me.y) > 130) continue;
-      const y = a.y - 59, name = this.info.actors[i].name;
+      const { name, look } = this.info.actors[i], y = a.y - (look.prop ? 72 : 59);
       g.font = `${mine ? 17 : 13}px Jua, "Malgun Gothic", sans-serif`;
       g.lineWidth = 4; g.strokeStyle = "rgba(74,44,32,.9)"; g.fillStyle = mine ? "#ffe14d" : "#fff";
       g.strokeText(name, a.x, y); g.fillText(name, a.x, y);
@@ -428,7 +427,7 @@ export class GameView {
 
   /** 머리 위 체력 3칸과 벌점. 지금 커피 담당 순위인 사람은 커피잔이 뜬다. */
   drawGauge(a, i, tick, mine, crowd) {
-    const g = this.g, w = mine ? 46 : crowd ? 30 : 38, h = mine ? 8 : 6, x = a.x - w / 2, y = a.y - 55;
+    const g = this.g, w = mine ? 46 : crowd ? 30 : 38, h = mine ? 8 : 6, x = a.x - w / 2, y = a.y - (this.info.actors[i].look.prop ? 68 : 55);   // 머리 장식을 가리지 않는다
     const danger = a.damage > 0 && a.damage >= this.cut, since = tick - this.actors[i].hitAt;
     g.fillStyle = "#4a2c20";
     g.beginPath(); g.roundRect(x - 2, y - 2, w + 4, h + 4, 4); g.fill();

@@ -1,12 +1,12 @@
-// 생성한 음원 파일을 재생한다. 기본은 음소거이고, 켠 사람만 파일을 받는다.
+// 생성한 음원 파일을 재생한다. 기본은 켜짐이고, 끈 사람은 파일을 받지 않는다.
 // 자주 나는 소리는 여러 개 중 하나를 골라 매번 다르게 들린다.
 const VARIANTS = { hit: 3, smack: 3, ko: 3 };
 const files = name => VARIANTS[name] ? Array.from({ length: VARIANTS[name] }, (_, i) => name + (i + 1)) : [name];
 const VOLUME = { boom: .55, zap: .4, laser: .35, crack: .4, flood: .5, gust: .35, hit: 1, smack: .35, ko: 1, near: .6, dash: .4, beep: .7, go: .7, alarm: .5, drum: .8, win: .9, neigh: .6, getitem: .6, boost: .6, slip: .7, ufo: .5, bell: .5 };
-const MUSIC = .38;
+const TUNES = ["lobby", "main", "final", "race"], MUSIC = .38;   // 경기 중에 받지 않게 배경음도 미리 받는다
 const buffers = {}, lastAt = {};
 let ctx, music, roll, wanted = null;
-export let muted = localStorage.getItem("sound") !== "on";
+export let muted = localStorage.getItem("sound") === "off";
 
 export const soundLabel = () => muted ? "소리 켜기" : "소리 끄기";
 
@@ -17,7 +17,7 @@ const silent = () => muted || !navigator.userActivation.hasBeenActive;
 const load = name => buffers[name] ??= fetch(`/assets/sound/${name}.ogg`).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b));
 
 function wake() {
-  if (!ctx) { ctx = new AudioContext(); Object.keys(VOLUME).flatMap(files).forEach(load); }
+  if (!ctx) { ctx = new AudioContext(); [...Object.keys(VOLUME).flatMap(files), ...TUNES].forEach(load); }
   if (ctx.state === "suspended") ctx.resume();
 }
 

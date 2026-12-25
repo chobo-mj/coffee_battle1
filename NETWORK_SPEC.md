@@ -17,6 +17,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 |---|---|---|
 | C→S hello | v, code / token / hostKey | 인증·버전 확인 |
 | C→S ready | ready | 경기 중이 아닐 때 자기 자리만 |
+| C→S look | skin(0..14), color(0..4) | 경기 중이 아닐 때 자기 자리만. 범위 밖은 무시. 장식(prop)은 서버가 정해 lobby/host/start/result의 look에 담는다 |
 | C→S input | x, y(-1..1), dash | 경기 중 자기 캐릭터만, 벡터 정규화 |
 | C→S auto | on | 본인 자동/직접 전환 |
 | C→S stop | ms | 7초 맞추기에서 자기 타이머 정지. 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |

@@ -4,16 +4,17 @@ import { showResult } from "./result.js";
 import { showTiebreak } from "./tiebreak.js";
 import { showShape, SHAPE } from "./shape.js";
 import { showRace } from "./race.js";
+import { lookPicker } from "./look.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", collision: "Normal", ai: "Normal", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
+const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Hard", collision: "Strong", ai: "Expert", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
 const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
 // 마지막 값은 그 설정을 쓰는 게임이나 도형. 없으면 모든 게임에 쓴다.
 const FIELDS = [
-  ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"], ["Race", "말도 안 되는 경마"]]],
+  ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"], ["Race", "경마"]]],
   ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
   ["angleMax", "각도 범위", [[360, "0~360도"], [720, "0~720도"]], "Angle"],
   ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
@@ -28,6 +29,7 @@ let state = null, inMatch = false, resultBox = null, tie = null, shape = null, r
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }), extraTools: [abort] });
+const picker = lookPicker(m => net.send(m));
 const show = id => { for (const s of ["room", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
 function banner(text, ms) {
   clearTimeout(noticeTimer);
@@ -144,6 +146,32 @@ function rosterRow(s) {
   cell(on); cell(name); cell(status); cell(link, " ", again, " ", remove);
   return tr;
 }
+const MIN_PLAYED = 3;   // 한두 판 이긴 사람이 최강자가 되지 않게 한다.
+function renderStats() {
+  const games = FIELDS[0][2].map(([, name]) => name), all = state.stats;
+  // 가장 높은 사람들. 동점이면 함께 보여준다.
+  const crown = (title, value, unit, none) => {
+    const best = Math.max(0, ...all.map(value)), who = all.filter(p => best > 0 && value(p) === best).map(p => p.name), box = el("div");
+    box.append(el("small", "", title), el("b", "", who.length ? who.slice(0, 3).join(", ") + (who.length > 3 ? ` 외 ${who.length - 3}명` : "") : "아직 없어요"), el("span", "hint", who.length ? `${best}${unit}` : none));
+    return box;
+  };
+  $("crowns").replaceChildren(
+    crown("1등을 가장 많이 한 사람", p => p.wins, "번", "직접 플레이해서 1등을 해 보세요"),
+    crown("커피를 가장 많이 산 사람", p => p.coffees, "번", "아직 아무도 안 샀어요"),
+    ...games.map((name, i) => crown(`${name} 최강자`, p => p.skills[i]?.played >= MIN_PLAYED ? p.skills[i].score : 0, "점", `${MIN_PLAYED}판 이상 직접 하면 나와요`)));
+  const head = $("statsTable").tHead.rows[0];
+  if (head.cells.length === 4) head.append(...games.map(name => el("th", "", name)));
+  $("statsTable").tBodies[0].replaceChildren(...all.map(p => {
+    const tr = el("tr");
+    tr.append(el("td", "who", p.name), el("td", "", `${p.played}판`), el("td", "", `${p.wins}번`), el("td", "", `${p.coffees}번`));
+    for (const s of p.skills) {
+      const td = el("td", s ? "" : "hint", s ? `${s.score}점 ` : "-");
+      if (s) td.append(el("span", "hint", `${s.played}판`));
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
 const base = () => state.network.url ?? location.origin;
 const invite = s => `${base()}/#${s.code}`;
 
@@ -155,6 +183,8 @@ function render() {
   if (!document.activeElement?.classList.contains("name")) $("roster").tBodies[0].replaceChildren(...state.slots.map(rosterRow));
   $("hostPlay").replaceChildren(new Option("안 함 (구경만)", ""), ...players.filter(s => !s.connected || s.id === state.me).map(s => new Option(`${s.name}(으)로 직접 플레이`, s.id)));
   $("hostPlay").value = state.me ?? "";
+  $("look").hidden = !state.me;
+  picker.update(state.slots.find(s => s.id === state.me)?.look);
   const chosen = $("adapter").value;
   $("adapter").replaceChildren(...n.adapters.map(a => { const o = el("option", "", `${a.name} (${a.address})`); o.value = a.address; return o; }));
   $("adapter").value = n.address ?? (n.adapters.some(a => a.address === chosen) ? chosen : n.adapters[0]?.address ?? "");
@@ -168,6 +198,8 @@ function render() {
   const why = players.length < 2 ? "참가자를 2명 이상 추가해 주세요." : state.config.penaltyCount >= players.length ? "커피 담당 수를 참가자보다 적게 정해 주세요." : null;
   $("start").disabled = !!why;
   $("summary").textContent = why ?? `직접 플레이 ${human}명, 자동 플레이 ${players.length - human}명으로 시작해요.${waiting ? ` (${waiting}명은 아직 준비 버튼을 안 눌렀어요)` : ""}`;
+  $("openStats").disabled = !state.stats.length;
+  renderStats();
   $("history").replaceChildren(...(state.history.length ? state.history.map(h => {
     const li = el("li"), when = new Date(h.atUtc).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     li.append(`${when} `);
@@ -185,7 +217,9 @@ $("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); 
 show("room");
 $("hostPlay").onchange = e => { const id = e.target.value; if (id) sessionStorage.setItem("hostPlay", id); else sessionStorage.removeItem("hostPlay"); net.send({ type: "play", id }); };
 $("start").onclick = () => net.send({ type: "start" });
+$("look").onclick = () => picker.open();
 $("reset").onclick = () => setConfig(DEFAULTS);
+$("openStats").onclick = () => $("stats").showModal();
 $("clearHistory").onclick = () => { if (confirm("이 PC에 저장된 기록을 모두 지울까요?")) net.send({ type: "clearHistory" }); };
 $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속이 끊겨요. 끌까요?")) net.send({ type: "shutdown" }); };
 
