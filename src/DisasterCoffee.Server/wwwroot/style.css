@@ -92,6 +92,8 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .skins button[aria-pressed=true] { background: #ffeedd; border-color: var(--coral); }
 .colors { margin-bottom: 8px; }
 .colors button::before { content: ""; display: inline-block; width: 18px; height: 18px; border: 2px solid var(--ink); border-radius: 50%; background: var(--dye); margin-right: 6px; vertical-align: -3px; }
+#announce { inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 94vw; padding: 22px 56px 28px; text-align: center; pointer-events: none; color: var(--ink); background: var(--gold); border: 6px solid var(--ink); border-radius: 32px; box-shadow: 0 10px 0 var(--ink); }
+#announce small { display: block; font-size: 26px; } #announce b { font-weight: normal; font-size: clamp(48px, 8vw, 96px); line-height: 1.15; }
 .history { list-style: none; font-size: 15px; }
 .history li { border-top: 2px dotted var(--line); padding: 6px 0; }
 .history b { color: var(--coral-d); font-weight: normal; }

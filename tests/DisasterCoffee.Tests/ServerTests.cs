@@ -199,6 +199,10 @@ public sealed class ServerTests : IAsyncLifetime
         var token = (await p.Wait("welcome"))!.Value.GetProperty("token").GetString();
         await p.Send(new { type = "ready", ready = true });
         await h.Wait("host", m => m.GetProperty("slots")[1].GetProperty("ready").GetBoolean());
+        // 설정이 바뀌어도 준비 완료는 풀리지 않는다.
+        await h.Send(new { type = "config", config = new { game = "Race" } });
+        Assert.True((await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Race"))!.Value.GetProperty("slots")[1].GetProperty("ready").GetBoolean());
+        await h.Send(new { type = "config", config = new { game = "Disaster" } });
         await h.Send(new { type = "start" });
         await h.Send(new { type = "start" });
         var start = (await p.Wait("start"))!.Value;

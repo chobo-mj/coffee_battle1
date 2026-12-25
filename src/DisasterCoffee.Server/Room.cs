@@ -443,7 +443,6 @@ public sealed class Room(Storage storage)
             if (next.Validate(50) is { } error) return error;
             if (next == config) return null;
             config = next;
-            foreach (var s in slots) s.Ready = false;   // 바뀐 규칙을 다시 확인하게 한다.
             RosterChanged();
             return null;
         }
