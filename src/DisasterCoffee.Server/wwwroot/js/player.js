@@ -6,7 +6,7 @@ import { showShape, SHAPE } from "./shape.js";
 import { showRace } from "./race.js";
 import { face } from "./art.js";
 import { lookPicker } from "./look.js";
-import { bgm, toggleSound, soundLabel } from "./sound.js";
+import { play, bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
@@ -44,6 +44,7 @@ const net = new Net({
   },
   start(m) {
     closeResult();
+    if ($("announce").matches(":popover-open")) $("announce").hidePopover();
     inMatch = true;
     actors = m.actors;
     view.root.classList.toggle("noview", m.config.game !== "Disaster");
@@ -90,8 +91,25 @@ function soundButton() {
 function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
 function closeTie() { tie?.close(); shape?.close(); race?.close(); tie = shape = race = null; }
 
+// 방장이 게임이나 그릴 도형을 바꾸면 크게 알린다. popover라서 캐릭터 고르는 창 위에도 보인다.
+const GAME = { Disaster: "재난 커피", Shape: "도형 그리기", Race: "경마" };
+let gameName = null, announceTimer;
+function announceGame({ game, shape }) {
+  const name = game === "Shape" ? `${GAME.Shape}: ${SHAPE[shape]}` : GAME[game], changed = gameName !== null && gameName !== name, box = $("announce");
+  gameName = name;
+  if (!changed || inMatch) return;
+  clearTimeout(announceTimer);
+  if (box.matches(":popover-open")) box.hidePopover();
+  box.querySelector("b").textContent = `${name}!`;
+  box.classList.toggle("pop", !view.calm);
+  box.showPopover();
+  play("bell");
+  announceTimer = setTimeout(() => box.hidePopover(), 2500);
+}
+
 function renderLobby() {
   if (!lobby) return;
+  announceGame(lobby.config);
   $("count").textContent = `${lobby.slots.length}명`;
   $("slots").replaceChildren(...lobby.slots.map(s => {
     const li = document.createElement("li"), state = document.createElement("small");
