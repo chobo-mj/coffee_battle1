@@ -59,7 +59,7 @@ const net = new Net({
       shape = showShape($("game"), m, { myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net, calm: view.calm, tools: [sound, stop] });
     } else view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto);
     show("game"); document.activeElement?.blur(); release(); },
-  drawn(m) { shape?.drawn(m.id); },
+  drawn(m) { shape?.drawn(m); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
   tiebreak(m) {

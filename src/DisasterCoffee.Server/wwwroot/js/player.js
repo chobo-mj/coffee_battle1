@@ -50,7 +50,7 @@ const net = new Net({
     document.activeElement?.blur();
     release();
   },
-  drawn(m) { shape?.drawn(m.id); },
+  drawn(m) { shape?.drawn(m); },
   hazards(m) { view.addHazards(m.list); },
   snapshot(v) { if (inMatch) view.snapshot(v); },
   tiebreak(m) {

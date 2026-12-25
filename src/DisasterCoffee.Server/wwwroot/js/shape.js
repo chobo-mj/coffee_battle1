@@ -16,7 +16,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   let stroke = null, sent = m.actors.some(a => a.id === myId && a.drawn), over = false, beeped = 99;
 
   const box = el("div", "shapegame" + (calm ? " calm" : "")), side = el("div", "shapeside"), right = el("div", "shapeside");
-  const canvas = el("canvas", "paper"), count = el("div", "shapecount"), hint = el("p", "shapehint"), big = el("div", "bigtext"), stage = el("div", "shapestage");
+  const canvas = el("canvas", "paper"), count = el("div", "shapecount"), hint = el("p", "shapehint"), big = el("div", "bigtext"), stage = el("div", "shapestage"), mine = el("div", "mypoints");
   const list = el("ul", "drawers"), rows = new Map(m.actors.map((a, i) => { const li = el("li", (a.drawn ? "done" : "") + (a.id === myId ? " self" : "")); li.append(face(i), el("span", "", a.name)); return [a.id, li]; }));
   if (iPlay) list.append(rows.get(myId));   // 나는 항상 맨 앞에
   list.append(...rows.values());
@@ -24,7 +24,8 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   side.append(el("h2", "", dial ? "각도를 맞추세요" : `${OBJECT[shape]} 그리세요`), ...(dial ? [el("div", "target", `${m.target}°`)] : []), el("p", "", `가장 ${dial ? "많이 어긋난" : "비뚤어진"} ${m.config.penaltyCount}명이 커피 담당!`), count, hint);
   if (twist) side.append(el("p", "twist", twist));
   right.append(el("h4", "", "그리는 중"), list, ...tools);
-  stage.append(canvas, big);
+  mine.hidden = true;
+  stage.append(canvas, big, mine);
   box.append(side, stage, right);
   root.append(box);
 
@@ -146,7 +147,16 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   })();
 
   return {
-    drawn(id) { rows.get(id)?.classList.add("done"); if (id === myId) sent = true; },
+    drawn(x) {
+      rows.get(x.id)?.classList.add("done");
+      if (x.id !== myId) return;
+      sent = true;
+      if (dial && !stroke) { stroke = []; turned = -x.angle * Math.PI / 180; }   // AI가 대신 돌렸거나 새로고침했을 때
+      const off = Math.round((x.angle - m.target) * 10) / 10;
+      mine.replaceChildren(...(dial ? [el("b", "", `${x.angle}°`), el("span", "", `제시한 ${m.target}°${off ? `보다 ${Math.abs(off)}° ${off > 0 ? "더" : "덜"} 돌렸어요` : "에 딱 맞아요!"} · ${points(x)}`)] : [el("b", "", points(x))]));
+      mine.classList.toggle("top", dial && Math.sin(turned) > 0);   // 아래를 향한 선 끝을 가리지 않게
+      mine.hidden = false;
+    },
     close() { over = true; clearInterval(alive); box.remove(); bgm(null); },
   };
 }

@@ -57,6 +57,8 @@ public sealed class Room(Storage storage)
     const int DrawingLeadMs = 5000;
     /// <summary>10초에 딱 맞춰 낸 그림이 도착하기를 기다리는 시간.</summary>
     const int DrawingGraceMs = 800;
+    /// <summary>마지막에 낸 사람도 자기 점수를 볼 수 있게 결과로 넘어가기 전에 머무는 시간.</summary>
+    const int DrawingShowMs = 2500;
 
     sealed record Match(string RoundId, IRound Game, Slot[] Slots, byte[] Seed, string Commit, MatchConfig Config, long StartedAt)
     {
@@ -65,6 +67,8 @@ public sealed class Room(Storage storage)
         /// <summary>도형 그리기일 때만 있다.</summary>
         public ShapeGame? Drawing => Game as ShapeGame;
         public double DrawingMs => Stopwatch.GetElapsedTime(StartedAt).TotalMilliseconds - DrawingLeadMs;
+        /// <summary>도형 그리기를 마감한 시각. 그 뒤로는 그림을 받지 않는다.</summary>
+        public double? DrawingClosedMs;
         public int Announced;
         public TieBreak? Tie;
         public long TieAt;
@@ -246,15 +250,15 @@ public sealed class Room(Storage storage)
         }
     }
 
-    /// <summary>도형 그리기에서 내 그림을 낸다. 점수는 서버가 매기고 결과에서 공개한다.</summary>
+    /// <summary>도형 그리기에서 내 그림을 낸다. 점수는 서버가 매기고, 다른 사람의 점수는 결과에서 공개한다.</summary>
     public void Draw(Client client, int[] xy)
     {
         lock (gate)
         {
             if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Drawing: { } drawing, Tie: null } m) return;
             var i = Array.IndexOf(m.Slots, s);
-            if (i < 0 || m.DrawingMs < 0 || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
-            if (drawing.Submit(i, [.. xy.Chunk(2).Where(p => p.Length == 2).Select(p => ((double)p[0], (double)p[1]))])) Broadcast(new { type = "drawn", s.Id });
+            if (i < 0 || m.DrawingMs < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
+            if (drawing.Submit(i, [.. xy.Chunk(2).Where(p => p.Length == 2).Select(p => ((double)p[0], (double)p[1]))])) Drawn(m, drawing, i);
         }
     }
 
@@ -491,12 +495,27 @@ public sealed class Room(Storage storage)
     /// <summary>끊겼거나 자동 플레이라서 AI가 대신해야 하는 자리인가 (7초 맞추기, 도형 그리기)</summary>
     static bool Away(Slot s) => s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
 
+    /// <summary>냈다는 사실만 모두에게 알리고, 점수는 본인에게만 먼저 알린다.</summary>
+    void Drawn(Match m, ShapeGame drawing, int i)
+    {
+        foreach (var c in Everyone()) c.Send(DrawnBy(m, drawing, i, c));
+    }
+
+    static object DrawnBy(Match m, ShapeGame drawing, int i, Client c) => c.Slot == m.Slots[i]
+        ? new { type = "drawn", m.Slots[i].Id, score = drawing.ScoreOf(i), angle = drawing.AngleOf(i) }
+        : new { type = "drawn", m.Slots[i].Id };
+
     void DrawingTick(Match m, ShapeGame drawing)
     {
         var ms = m.DrawingMs;
+        if (m.DrawingClosedMs is { } closed)
+        {
+            if (ms > closed + DrawingShowMs) FinishOrTie(m);
+            return;
+        }
         for (var i = 0; i < m.Slots.Length; i++)
-            if (Away(m.Slots[i]) && drawing.AiStep(i, ms)) Broadcast(new { type = "drawn", m.Slots[i].Id });
-        if (drawing.AllDrawn || ms > ShapeGame.DrawMs + DrawingGraceMs) FinishOrTie(m);
+            if (Away(m.Slots[i]) && drawing.AiStep(i, ms)) Drawn(m, drawing, i);
+        if (drawing.AllDrawn || ms > ShapeGame.DrawMs + DrawingGraceMs) m.DrawingClosedMs = ms;
     }
 
     void TieTick(Match m, TieBreak tie)
@@ -636,6 +655,7 @@ public sealed class Room(Storage storage)
         if (match is { } m)
         {
             client.Send(RoundStart(m));
+            if (m.Drawing is { } d && Array.IndexOf(m.Slots, client.Slot) is >= 0 and var i && d.Drawn(i)) client.Send(DrawnBy(m, d, i, client));
             if (m.World != null) client.Send(new { type = "hazards", list = m.World.Visible });
             if (m.Tie != null) client.Send(TieState(m, m.Tie, client));
         }

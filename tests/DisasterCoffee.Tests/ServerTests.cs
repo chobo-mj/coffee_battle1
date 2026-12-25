@@ -313,7 +313,10 @@ public sealed class ServerTests : IAsyncLifetime
         while (clock.ElapsedMilliseconds < wait + 500) { foreach (var x in new[] { a, b }) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
         await a.Send(new { type = "draw", points = new[] { 5, 5, 6, 6, 2000, 7 } });    // 종이 밖
         await a.Send(new { type = "draw", points = circle });
-        Assert.Equal(ids[0], (await a.Wait("drawn"))!.Value.GetProperty("id").GetString());
+        var mine = (await a.Wait("drawn"))!.Value;
+        Assert.Equal(ids[0], mine.GetProperty("id").GetString());
+        Assert.InRange(mine.GetProperty("score").GetInt32(), 9950, 10000);              // 내 점수는 바로 알지만
+        Assert.False((await b.Wait("drawn"))!.Value.TryGetProperty("score", out _));    // 남의 점수는 결과에서 안다
         using var again = await Hello(new { type = "hello", v = 1, token });
         Assert.True((await again.Wait("start"))!.Value.GetProperty("actors")[0].GetProperty("drawn").GetBoolean());
         var beat = Task.Run(async () => { while (clock.ElapsedMilliseconds < wait + 11000) { await again.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); } });
@@ -347,7 +350,8 @@ public sealed class ServerTests : IAsyncLifetime
         var replay = new World(cfg, ids, seed);
         while (!replay.Finished) replay.Step();
         var tie = new TieBreak(Standings.Tie(replay, cfg.PenaltyCount).Ids, seed, cfg.Ai);
-        for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, TieBreak.TargetMs + 150);
+        for (var ms = 0; ms < TieBreak.LimitMs; ms += 33)
+            for (var i = 0; i < tie.Ids.Count; i++) tie.AiStep(i, ms);
         Assert.True(clock.Elapsed.TotalSeconds < (tie.Ids.Count > 0 ? 44 : 30), $"{clock.Elapsed}");
         Assert.Equal(replay.Ranking(tie).Select(x => x.Id), r.GetProperty("ranking").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
 

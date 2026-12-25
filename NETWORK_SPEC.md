@@ -28,7 +28,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C hazards | list | 예고가 시작된 재난의 전체 도형. 이후 움직임은 양쪽이 같은 식으로 계산 |
 | S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 벌점, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
 | S→C start(도형) | config, startIn, drawMs, minLength, target(각도기), phase, actors(drawn) | 도형 그리기 시작 또는 재접속 |
-| S→C drawn | id | 누군가 그림을 냈을 때. 점수는 결과의 score, stroke, ideal, angle(각도기)로만 공개 |
+| S→C drawn | id, score/angle(본인에게만) | 누군가 그림을 냈을 때. 남의 점수는 결과의 score, stroke, ideal, angle(각도기)로만 공개 |
 | S→C tiebreak | startIn, target, limit, ignore, penalty, players | 담당 경계 동점일 때, 재접속 시 재전송 |
 | S→C stopped | id, ms(본인에게만) | 누군가 멈췄을 때 |
 | S→C result | ranking, seed, commit, configHash, voidReason | 확정 결과 하나, 재접속 시 재전송 |
