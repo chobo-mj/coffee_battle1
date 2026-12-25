@@ -13,7 +13,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   const zero = performance.now() + m.startIn, { shape, hideLine, moveCanvas } = m.config, dial = shape === "Angle";
   const iPlay = m.actors.some(a => a.id === myId);
   let turned = 0, grab = 0;   // 각도기: 지금까지 돌린 각도, 잡은 곳의 각도
-  let stroke = null, sent = m.actors.some(a => a.id === myId && a.drawn), over = false, beeped = 99;
+  let stroke = null, wentOut = false, sent = m.actors.some(a => a.id === myId && a.drawn), over = false, beeped = 99;
 
   const box = el("div", "shapegame" + (calm ? " calm" : "")), side = el("div", "shapeside"), right = el("div", "shapeside");
   const canvas = el("canvas", "paper"), count = el("div", "shapecount"), hint = el("p", "shapehint"), big = el("div", "bigtext"), stage = el("div", "shapestage"), mine = el("div", "mypoints");
@@ -47,7 +47,9 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   function add(e) {
     for (const p of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) {
       const r = canvas.getBoundingClientRect(), [dx, dy] = shift(p.timeStamp - zero);
-      const at = [(p.clientX - r.left) / r.width * SIZE - dx, (p.clientY - r.top) / r.height * SIZE - dy].map(v => Math.min(SIZE, Math.max(0, Math.round(v))));
+      const at = [(p.clientX - r.left) / r.width * SIZE - dx, (p.clientY - r.top) / r.height * SIZE - dy].map(Math.round);
+      // 종이 끝을 자처럼 쓰지 못하게, 나가는 순간까지 그린 것을 낸다.
+      if (!dial && at.some(v => v < 0 || v > SIZE)) { wentOut = true; submit(); return; }
       if (dial) {
         if (Math.hypot(at[0] - 500, at[1] - 500) < 50) continue;   // 가운데에서는 각도가 마구 바뀐다
         const a = Math.atan2(at[1] - 500, at[0] - 500);
@@ -63,7 +65,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   function submit() {
     if (!stroke || sent) return;
     const length = stroke.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - stroke[i][0], p[1] - stroke[i][1]), 0);
-    if (length < m.minLength) { stroke = null; return; }
+    if (length < m.minLength || stroke.length < 3) { stroke = null; return; }
     const step = Math.max(1, (stroke.length - 1) / (MAX_POINTS - 1)), points = [];
     for (let i = 0; i < stroke.length - .5; i += step) points.push(...stroke[Math.round(i)]);
     sent = true;
@@ -80,6 +82,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     stroke = [];
+    wentOut = false;
     add(e);
   });
   canvas.addEventListener("pointermove", e => { if (stroke && !sent) add(e); });
@@ -142,8 +145,8 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
       if (t >= 0 && n === m.drawMs / 1000) { play("go"); bgm("final"); }
       else if (t < 0 ? ready <= 3 : n <= 5 && n > 0) play("beep");
     }
-    hint.textContent = !iPlay ? "모두 그리고 있어요" : auto() ? "자동 플레이라 AI가 대신 그려요" : sent ? "제출했어요! 다른 사람을 기다리는 중…"
-      : t < 0 ? dial ? "빨간 끝을 끌어서 돌려요. 떼면 바로 제출!" : "마우스를 누른 채 한 번에 그려요. 떼면 바로 제출!" : left <= 0 ? "시간 끝!" : stroke ? "떼면 바로 제출!" : dial ? "빨간 끝을 잡고 돌리세요!" : "지금 그리세요!";
+    hint.textContent = !iPlay ? "모두 그리고 있어요" : auto() ? "자동 플레이라 AI가 대신 그려요" : sent ? wentOut ? "종이 밖으로 나가서 제출!" : "제출했어요! 다른 사람을 기다리는 중…"
+      : t < 0 ? dial ? "빨간 끝을 끌어서 돌려요. 떼면 바로 제출!" : "마우스를 누른 채 한 번에 그려요. 떼거나 종이 밖으로 나가면 바로 제출!" : left <= 0 ? "시간 끝!" : stroke ? "떼면 바로 제출!" : dial ? "빨간 끝을 잡고 돌리세요!" : "지금 그리세요!";
   })();
 
   return {
