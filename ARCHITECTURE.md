@@ -19,10 +19,10 @@ flowchart LR
 ```
 
 ## 폴더
-- src/DisasterCoffee.Core: 순수 시뮬레이션. `World`(고정 틱·이동·충돌·피해·순위), `DisasterScheduler`(재난 생성·회피 가능성 검사), `Hazard`(도형과 판정), `AiBrain`, `Rng`
+- src/DisasterCoffee.Core: 순수 시뮬레이션. `World`(고정 틱·이동·충돌·피해·순위), `DisasterScheduler`(재난 생성·회피 가능성 검사), `Hazard`(도형과 판정), `AiBrain`, `Rng`, `ShapeGame`(도형 채점), `RaceGame`·`Vehicle`(경마 규칙과 탈것 표)
 - src/DisasterCoffee.Server: `Room`(명단·세션·경기 루프·방송), `WebServer`(Kestrel·정적 파일·WS 검증), `Client`(송신 큐), `Storage`(로컬 JSON), `wwwroot`(화면과 이미지, EXE에 내장)
 - tests/DisasterCoffee.Tests: Core 단위·시드 검증, 실제 Kestrel+WebSocket 통합 테스트
-- tools/Runner: `sim` 전원 AI 통계, `load` 50명 부하. tools/art: 이미지 아틀라스 제작. tools/publish.sh: 배포 ZIP
+- tools/Runner: `sim` 전원 AI 통계, `race` 경마 탈것 균형, `load` 50명 부하. tools/art: 이미지 아틀라스 제작. tools/publish.sh: 배포 ZIP
 
 의존 방향은 Server→Core 하나뿐이고 Core는 HTTP/IO를 모른다. 경기 상태는 Room의 잠금 안에서만 바뀐다.
 

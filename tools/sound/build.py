@@ -28,6 +28,13 @@ SFX = {
     "beep": [(I + "impactWood_heavy_000", 0, 0, 1.2, .4), (O + "drum-1", 0, 0, 1.2, .4)],
     "go": [(O + "steam_whistle-1", 0, -2, 1.2, 1.4), (O + "car_horn-1", .05, 0, 1, .5), (O + "bicycle_horn-1", .35, 2, 1.1, .7), (O + "applause-1", .2, 4, 1, 2.2), (O + "laugh-2", .5, 0, 1.15, 1.8)],
     "alarm": [(O + "siren-1", 0, 0, 1.1, 2.2), (O + "steam_whistle-2", .2, -8, 1, 1.5)],
+    # 말도 안 되는 경마
+    "neigh": [(O + "horse-1", 0, 2, 1.15, 1.8), (O + "bicycle_horn-1", .7, -4, 1.2, .6)],
+    "getitem": [(O + "magic-1", 0, 0, 1.2, .9), (O + "ding-1", .05, -2, 1.5, .5)],
+    "boost": [(S + "spaceEngineSmall_000", 0, 0, 1.5, 1.1), (O + "whoosh-3", 0, 2, 1.3, 1.2), (O + "bicycle_horn-1", .1, -4, 1.4, .5)],
+    "slip": [(O + "spring-4", 0, 3, .7, .9), (O + "squish-3", .25, 2, .9, .5), (O + "splash-2", .3, -4, 1.1, .7)],
+    "ufo": [(S + "forceField_000", 0, 2, 1, 1.6), (S + "spaceEngineLow_000", 0, 0, 1.3, 1.6)],
+    "bell": [(O + "bell-1", 0, 2, 1.2, .5), (O + "bell-1", .3, 2, 1.2, 1)],
     # 큰북이 둥… 둥… 하며 천천히 조여 오다가 마지막에 크게 한 번 울린다.
     "drum": [x for i, at in enumerate((0, .9, 1.65, 2.25, 2.7)) for x in ((O + "drum-3", at, i * 1.5 - 6, 1, .8), (O + "ground_slam-1", at, i * 1.5 - 15, .7, .6))]
             + [(O + "drum-4", 3.15, 4, 1, .8), (O + "drum-3", 3.15, 3, .8, 1), (O + "ground_slam-1", 3.15, -3, .6, .8), (S + "lowFrequency_explosion_000", 3.15, 0, 1, 2)],
@@ -83,7 +90,7 @@ def loop(path):
     sf.write(f"{out}/tmp.wav", body, rate)
 
 
-for name in ("main", "final", "lobby"):
+for name in ("main", "final", "lobby", "race"):
     loop(f"{music}/{name}.wav")
     encode(f"{out}/tmp.wav", name, "128k")
 os.remove(f"{out}/tmp.wav")

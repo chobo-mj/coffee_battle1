@@ -1,6 +1,6 @@
 # 재난 커피 (Disaster Coffee)
 
-점심 커피 살 사람을 정하는 실시간 멀티플레이 웹 게임입니다. 쏟아지는 재난을 피하고, 30~60초 뒤 **벌점이 가장 많은 사람**이 커피를 삽니다.
+점심 커피 살 사람을 정하는 실시간 멀티플레이 웹 게임입니다. 쏟아지는 재난을 피하고, 30~60초 뒤 **벌점이 가장 많은 사람**이 커피를 삽니다. 방장이 도형 그리기나 말도 안 되는 경마로 바꿀 수도 있습니다.
 
 - 2~50명, 방장 PC 한 대에서 EXE만 실행하면 나머지는 브라우저로 접속합니다. 인터넷이 필요 없습니다.
 - 접속하지 않은 사람과 끊긴 사람은 AI가 대신 뜁니다.
@@ -12,7 +12,7 @@
 [docs/실행방법.txt](docs/실행방법.txt)를 보세요. Windows용 ZIP은 GitHub Actions의 `Windows 빌드` 결과에서 받거나 직접 만들 수 있습니다.
 
 ```bash
-tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.5.1.zip
+tools/publish.sh          # artifacts/DisasterCoffee-win-x64-v1.6.0.zip
 ```
 
 ## 개발

@@ -3,6 +3,7 @@ import { GameView } from "./view.js";
 import { showResult } from "./result.js";
 import { showTiebreak } from "./tiebreak.js";
 import { showShape, SHAPE } from "./shape.js";
+import { showRace } from "./race.js";
 import { bgm, toggleSound, soundLabel } from "./sound.js";
 import { captureKeys } from "./input.js";
 
@@ -12,7 +13,7 @@ const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Normal", c
 const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
 // 마지막 값은 그 설정을 쓰는 게임이나 도형. 없으면 모든 게임에 쓴다.
 const FIELDS = [
-  ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"]]],
+  ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"], ["Race", "말도 안 되는 경마"]]],
   ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
   ["angleMax", "각도 범위", [[360, "0~360도"], [720, "0~720도"]], "Angle"],
   ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
@@ -22,7 +23,7 @@ const FIELDS = [
   ["collision", "캐릭터 충돌", [["None", "없음"], ["Weak", "약함"], ["Normal", "보통"], ["Strong", "강함"]], "Disaster"],
   ["ai", "자동 플레이 실력", [["Novice", "초급"], ["Normal", "보통"], ["Expert", "고급"]]],
 ];
-let state = null, inMatch = false, resultBox = null, tie = null, shape = null, actors = [], noticeTimer;
+let state = null, inMatch = false, resultBox = null, tie = null, shape = null, race = null, actors = [], noticeTimer;
 
 const abort = el("button", "", "경기 중단");
 abort.onclick = () => { if (confirm("경기를 중단하면 이번 판은 무효가 되고 당첨자도 없어요. 중단할까요?")) net.send({ type: "abort" }); };
@@ -50,18 +51,22 @@ const net = new Net({
   host(m) { state = m; if (inMatch && view.info) view.setMe(m.me); render(); },
   reply(m) { if (m.error) banner(m.error, 4000); },
   start(m) { closeResult(); inMatch = true; actors = m.actors;
-    view.root.classList.toggle("noview", m.config.game === "Shape");
-    if (m.config.game === "Shape") {
+    view.root.classList.toggle("noview", m.config.game !== "Disaster");
+    if (m.config.game !== "Disaster") {
       const sound = el("button", "", soundLabel()), stop = el("button", "", "경기 중단");
       sound.onclick = () => { toggleSound(); sound.textContent = soundLabel(); };
       stop.onclick = () => abort.onclick();
       view.stop();
-      shape = showShape($("game"), m, { myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net, calm: view.calm, tools: [sound, stop] });
+      const options = { myId: state?.me, auto: () => state.slots.find(s => s.id === state.me)?.auto, net, calm: view.calm, tools: [sound, stop] };
+      if (m.config.game === "Shape") shape = showShape($("game"), m, options); else race = showRace($("game"), m, options);
     } else view.start(m, state?.me, state?.slots.find(s => s.id === state.me)?.auto);
     show("game"); document.activeElement?.blur(); release(); },
   drawn(m) { shape?.drawn(m); },
+  picked(m) { race?.picked(m); },
+  rides(m) { race?.rides(m); },
+  race(m) { race?.events(m.list); },
   hazards(m) { view.addHazards(m.list); },
-  snapshot(v) { if (inMatch) view.snapshot(v); },
+  snapshot(v) { if (race) race.snapshot(v); else if (inMatch) view.snapshot(v); },
   tiebreak(m) {
     release();
     closeTie();
@@ -81,7 +86,7 @@ const net = new Net({
   },
 });
 function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
-function closeTie() { tie?.close(); shape?.close(); tie = shape = null; }
+function closeTie() { tie?.close(); shape?.close(); race?.close(); tie = shape = race = null; }
 
 function setConfig(change) { net.send({ type: "config", config: change }); }
 
@@ -166,7 +171,7 @@ function render() {
   $("history").replaceChildren(...(state.history.length ? state.history.map(h => {
     const li = el("li"), when = new Date(h.atUtc).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     li.append(`${when} `);
-    if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${r.score == null ? r.damage : (r.score / 100).toFixed(2)}점)`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
+    if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${h.config.game === "Race" ? `${r.damage}등` : `${r.score == null ? r.damage : (r.score / 100).toFixed(2)}점`})`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
     else li.append(el("span", "hint", h.status));
     return li;
   }) : [el("li", "hint", "아직 기록이 없어요.")]));
@@ -184,7 +189,7 @@ $("reset").onclick = () => setConfig(DEFAULTS);
 $("clearHistory").onclick = () => { if (confirm("이 PC에 저장된 기록을 모두 지울까요?")) net.send({ type: "clearHistory" }); };
 $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속이 끊겨요. 끌까요?")) net.send({ type: "shutdown" }); };
 
-const release = captureKeys(net, () => inMatch && !tie && !shape && !!state?.me);
+const release = captureKeys(net, () => inMatch && !tie && !shape && !race && !!state?.me);
 
 const key = location.hash.slice(1) || sessionStorage.getItem("hostKey");
 if (key) { sessionStorage.setItem("hostKey", key); history.replaceState(null, "", "/host"); net.connect({ hostKey: key }); }
