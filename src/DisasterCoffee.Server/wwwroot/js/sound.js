@@ -13,8 +13,9 @@ export const soundLabel = () => muted ? "소리 켜기" : "소리 끄기";
 // 브라우저는 사용자가 한 번 누르거나 키를 치기 전에는 소리를 막는다.
 const silent = () => muted || !navigator.userActivation.hasBeenActive;
 
-/** 처음 필요할 때 한 번만 받아서 풀어 둔다. */
-const load = name => buffers[name] ??= fetch(`/assets/sound/${name}.ogg`).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b));
+/** 처음 필요할 때 한 번만 받아서 풀어 둔다. 못 받았으면 null을 주고, 3초 뒤부터 다시 받는다. */
+const load = name => buffers[name] ??= fetch(`/assets/sound/${name}.ogg`).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b))
+  .catch(() => { setTimeout(() => delete buffers[name], 3000); return null; });
 
 function wake() {
   if (!ctx) { ctx = new AudioContext(); [...Object.keys(VOLUME).flatMap(files), ...TUNES].forEach(load); }
@@ -38,7 +39,7 @@ export async function play(name) {
   lastAt[name] = now;
   const list = files(name), b = await load(list[Math.floor(Math.random() * list.length)]);
   // 늦게 받아진 소리는 장면과 어긋나므로 버린다.
-  if (!muted && ctx.state === "running" && performance.now() - now < 250) {
+  if (b && !muted && ctx.state === "running" && performance.now() - now < 250) {
     if (name === "win") roll?.s.stop();   // 연출을 건너뛰면 드럼롤도 끊는다
     const sound = start(b, VOLUME[name]);
     if (name === "drum") roll = sound;
@@ -52,7 +53,7 @@ export async function bgm(name) {
   wake();
   if (music?.name === name) return;
   const b = name && await load(name);
-  if (muted || wanted !== name || music?.name === name) return;
+  if (muted || wanted !== name || music?.name === name || (name && !b)) return;
   if (music) { music.v.gain.setTargetAtTime(0, ctx.currentTime, .08); music.s.stop(ctx.currentTime + .5); }
   music = name ? { name, ...start(b, MUSIC, true) } : null;
 }

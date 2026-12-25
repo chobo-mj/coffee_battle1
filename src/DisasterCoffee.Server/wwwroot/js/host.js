@@ -37,7 +37,11 @@ function banner(text, ms) {
   $("banner").textContent = text ?? "";
   if (ms) noticeTimer = setTimeout(() => banner(null), ms);
 }
+const LOST = "네트워크가 바뀌었어요. 접속을 닫고 다시 열어 주세요.";
+/** 열어 둔 주소가 이 PC에서 사라졌는가. 그 주소로는 아무도 들어올 수 없으므로 복사해 주지 않는다. */
+const lost = () => state.network.open && !state.network.adapters.some(a => a.address === state.network.address);
 async function copy(text) {
+  if (lost()) { banner(LOST, 4000); return; }
   try { await navigator.clipboard.writeText(text); banner("복사했어요.", 1500); }
   catch { prompt("직접 복사해 주세요.", text); }
 }
@@ -192,13 +196,14 @@ function render() {
   $("look").hidden = !state.me;
   picker.update(state.slots.find(s => s.id === state.me)?.look);
   const chosen = $("adapter").value;
-  $("adapter").replaceChildren(...n.adapters.map(a => { const o = el("option", "", `${a.name} (${a.address})`); o.value = a.address; return o; }));
+  $("adapter").replaceChildren(...n.adapters.map(a => { const o = el("option", "", `${a.name} (${a.address})`); o.value = a.address; return o; }),
+    ...(lost() ? [new Option(`사라진 네트워크 (${n.address})`, n.address)] : []));
   $("adapter").value = n.address ?? (n.adapters.some(a => a.address === chosen) ? chosen : n.adapters[0]?.address ?? "");
   $("adapter").disabled = n.open;
   $("lan").textContent = n.open ? "접속 닫기" : "참가 접속 열기";
   $("lan").disabled = !n.open && !n.adapters.length;
-  $("url").textContent = n.open ? n.url : "왼쪽 버튼을 누르면 참가 주소가 나와요";
-  $("copyUrl").hidden = !n.open;
+  $("url").textContent = lost() ? LOST : n.open ? n.url : "왼쪽 버튼을 누르면 참가 주소가 나와요";
+  $("copyUrl").hidden = !n.open || lost();
   renderSettings(players.length);
   const human = players.filter(s => s.connected && !s.auto).length, waiting = players.filter(s => s.connected && !s.auto && !s.ready).length;
   const why = players.length < 2 ? "참가자를 2명 이상 추가해 주세요." : state.config.penaltyCount >= players.length ? "커피 담당 수를 참가자보다 적게 정해 주세요." : null;

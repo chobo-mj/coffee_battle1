@@ -1,6 +1,7 @@
 // 경기 화면: 서버 스냅샷을 부드럽게 이어 그리고 HUD를 갱신한다. 판정은 하지 않는다.
 import { art, ready, draw, drawLook, icon, COLORS } from "./art.js";
 import { play, bgm, duck, toggleSound, soundLabel } from "./sound.js";
+import { lateNotice } from "./late.js";
 
 const HZ = 30, STEP = 1000 / HZ, DELAY = 1.6;   // 약 53ms 뒤를 그려 네트워크 흔들림을 흡수한다.
 const KIND = { Meteor: "원두 운석", Laser: "에스프레소 광선", Lightning: "번개", Floor: "바닥 붕괴", Gust: "돌풍", Flood: "커피 범람" };
@@ -55,6 +56,7 @@ export class GameView {
     }
     this.tools.append(...extraTools);
     root.append(this.canvas, this.edge, this.hurt, this.top, this.mine, this.board, this.alert, this.big, this.tools);
+    this.late = lateNotice(root);
     this.calm = (localStorage.getItem("calm") ?? (matchMedia("(prefers-reduced-motion: reduce)").matches ? "on" : "off")) === "on";
     this.labels();
     addEventListener("resize", () => this.resize());
@@ -81,7 +83,7 @@ export class GameView {
     this.snaps = []; this.hazards = []; this.hits = []; this.bits = []; this.texts = []; this.known = new Set();
     this.actors = info.actors.map(() => ({ hitAt: -99, kick: 1, trail: [] }));
     this.offset = null; this.shake = 0; this.lastBoard = ""; this.auto = !!auto; this.freeze = 0; this.lag = 0; this.cut = Infinity; this.count = null;
-    this.boardTick = -99;
+    this.boardTick = -99; this.drawnAt = performance.now();
     this.alert.hidden = true; this.big.textContent = "";
     this.labels();
     this.resize();
@@ -90,7 +92,7 @@ export class GameView {
     ready.then(() => { cancelAnimationFrame(this.next); this.next = requestAnimationFrame(this.frame); });
   }
 
-  stop() { this.running = false; }
+  stop() { this.running = false; this.late.hide(); }
 
   addHazards(list) {
     for (const h of list) if (!this.known.has(h.id)) { this.known.add(h.id); this.hazards.push(h); }
@@ -98,6 +100,7 @@ export class GameView {
 
   snapshot(v) {
     if (!this.info) return;
+    this.late.arrived();
     const tick = v.getUint16(1, true), n = v.getUint8(3), actors = [];
     for (let i = 0, o = 4; i < n; i++, o += 9) {
       const f = v.getUint8(o + 4);
@@ -155,11 +158,15 @@ export class GameView {
     this.next = requestAnimationFrame(this.frame);
     if (!this.snaps.length) return;
     const now = performance.now(), last = this.snaps.at(-1);
+    // 지난번에 그린 뒤로 60Hz 화면이라면 몇 장이 지났는가. 주사율이 높은 화면에서도 흔들림과 걸음이 같은 빠르기로 보이게 한다.
+    this.beats = clamp((now - this.drawnAt) * .06, .1, 6);
+    this.drawnAt = now;
+    this.late.update(last.tick < this.info.endTick);
     // 새 스냅샷이 끊기면 100ms(3틱)까지만 앞서 그리고 멈춘다.
     const live = clamp((now - this.offset) / STEP - DELAY, 0, last.tick + 3);
     // 맞는 순간 화면을 잠깐 붙잡았다가(히트스톱) 빠르게 따라잡는다. 서버 시간과 조작에는 영향이 없다.
     if (now < this.freeze) this.lag = Math.max(0, live - this.held);
-    else this.lag = this.lag > .05 ? this.lag * .8 : 0;
+    else this.lag = this.lag > .05 ? this.lag * .8 ** this.beats : 0;
     const tick = this.held = live - this.lag;
     for (const h of this.hits) if (h.tick <= tick) this.onHit(h);
     this.hits = this.hits.filter(h => h.tick > tick);
@@ -182,7 +189,7 @@ export class GameView {
     g.fillRect(0, 0, canvas.width, canvas.height);
     let sx = 0, sy = 0;
     if (this.shake > .3 && !this.calm) { sx = (Math.random() - .5) * this.shake; sy = (Math.random() - .5) * this.shake; }
-    this.shake *= .88;
+    this.shake *= .88 ** this.beats;
     g.setTransform(scale, 0, 0, scale, ox + sx * scale, oy + sy * scale);
     g.save();
     g.beginPath(); g.rect(0, 0, info.w, info.h); g.clip();
@@ -352,13 +359,13 @@ export class GameView {
   drawActors(tick) {
     const g = this.g, list = this.at(tick), crowd = list.length > 12;
     const order = list.map((_, i) => i).sort((a, b) => list[a].y - list[b].y);
-    const me = list[this.me], height = 58;
+    const me = list[this.me], height = 58, keep = .8 ** this.beats;
     for (const i of order) {
       const a = list[i], s = this.actors[i], look = this.info.actors[i].look;
       const dx = a.x - (s.x ?? a.x), dy = a.y - (s.y ?? a.y);
       s.x = a.x; s.y = a.y;
       // 짧은 멈춤에 자세가 깜빡이지 않도록 속도를 부드럽게 본다.
-      s.speed = (s.speed ?? 0) * .8 + Math.hypot(dx, dy) * .2;
+      s.speed = (s.speed ?? 0) * keep + Math.hypot(dx, dy) / this.beats * (1 - keep);
       // 달리기: 뛰는 장면, 선 장면, 좌우 반전한 뛰는 장면, 선 장면을 돌려 쓴다.
       const step = Math.floor((tick + i * 3) / 3) % 4;
       const moving = s.speed > .6, stunned = tick - s.hitAt < 14 && tick >= s.hitAt - 2;
@@ -498,7 +505,7 @@ export class GameView {
     const risk = a.damage === 0 ? 0 : clamp(a.damage / Math.max(1, this.cut), 0, 1);
     this.riskFill.style.transform = `scaleX(${risk})`;
     this.riskFill.classList.toggle("full", risk === 1);
-    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? "아직 모두 0점" : `커피 담당까지 ${this.cut - a.damage}점`);
+    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? (this.most === 0 ? "아직 모두 0점" : "0점끼리 7초 대결") : `커피 담당까지 ${this.cut - a.damage}점`);
     if (this.hp !== a.hp) { this.hp = a.hp; [...this.hearts.children].forEach((c, i) => c.classList.toggle("lost", i >= a.hp)); }
     setText(this.scoreValue, a.damage);
     this.meterFill.style.transform = `scaleX(${1 - a.cool / 75})`;
@@ -510,7 +517,7 @@ export class GameView {
     const rows = last.actors.map((a, i) => ({ i, damage: a.damage })).sort((a, b) => b.damage - a.damage || a.i - b.i);
     rows.forEach(r => { r.rank = rows.findIndex(x => x.damage === r.damage) + 1; });
     const k = config.penaltyCount, cut = rows[k - 1].damage, max = Math.max(1, rows[0].damage);
-    this.cut = cut;
+    this.cut = cut; this.most = rows[0].damage;
     const mine = rows.find(r => r.i === this.me);
     const shown = this.me < 0 ? rows.slice(0, Math.max(12, k + 2)) : rows.slice(0, Math.min(12, k + 2));
     if (mine && !shown.includes(mine)) shown.push(null, mine);

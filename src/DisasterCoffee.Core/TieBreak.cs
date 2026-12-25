@@ -34,9 +34,9 @@ public sealed class TieBreak
         return true;
     }
 
-    /// <summary>AI가 맡은 자리. 정해 둔 시각이 이미 지난 뒤에 넘겨받았다면 지금 누른 것으로 한다.</summary>
-    public bool AiStep(int i, double elapsedMs) =>
-        elapsedMs >= aiStops[i] && Stop(i, elapsedMs - aiStops[i] < 200 ? aiStops[i] : (int)elapsedMs);
+    /// <summary>AI가 맡은 자리. 정해 둔 시각이 이미 지난 뒤에 넘겨받았다면 지금 누른 것으로 한다. 서버가 멈춰서(stalledMs) 지나친 것은 제때 누른 것으로 친다.</summary>
+    public bool AiStep(int i, double elapsedMs, double stalledMs = 0) =>
+        elapsedMs >= aiStops[i] && Stop(i, elapsedMs - aiStops[i] < 200 + stalledMs ? aiStops[i] : (int)elapsedMs);
 
     /// <summary>7초와의 차이. 끝까지 누르지 않으면 가장 먼 7초로 친다.</summary>
     public int Miss(string id) => stops[IndexOf(id)] is { } ms ? Math.Abs(ms - TargetMs) : TargetMs;

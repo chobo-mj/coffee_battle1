@@ -12,4 +12,10 @@
     <ProjectReference Include="../DisasterCoffee.Core/DisasterCoffee.Core.csproj" />
     <EmbeddedResource Include="wwwroot/**" LogicalName="/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
+  <!-- IIS에서 돌릴 때만 쓰는 모듈이다. EXE에 넣으면 이 파일 하나 때문에 켤 때마다 %TEMP%에 풀고, 거기에 쓸 수 없는 PC에서는 켜지지 않는다. -->
+  <Target Name="DropIisModule" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'aspnetcorev2_inprocess'" />
+    </ItemGroup>
+  </Target>
 </Project>

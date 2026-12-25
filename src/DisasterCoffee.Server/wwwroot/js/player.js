@@ -15,12 +15,17 @@ const LABEL = {
   collision: { None: "없음", Weak: "약함", Normal: "보통", Strong: "강함" },
   ai: { Novice: "초급", Normal: "보통", Expert: "고급" },
 };
-let me = null, lobby = null, inMatch = false, resultBox = null, tie = null, shape = null, race = null, actors = [];
+let me = null, lobby = null, inMatch = false, resultBox = null, tie = null, shape = null, race = null, actors = [], noticeTimer;
 
 const view = new GameView($("game"), { onAuto: on => net.send({ type: "auto", on }) });
 const picker = lookPicker(m => net.send(m));
 const show = id => { for (const s of ["join", "lobby", "game"]) $(s).hidden = s !== id; if (id !== "game") { bgm("lobby"); $("sound").textContent = soundLabel(); } };
-const banner = text => { $("banner").hidden = !text; $("banner").textContent = text ?? ""; };
+function banner(text, ms) {
+  clearTimeout(noticeTimer);   // 먼저 띄운 안내의 시간이 다 되어도 새 안내를 지우지 않는다
+  $("banner").hidden = !text;
+  $("banner").textContent = text ?? "";
+  if (ms) noticeTimer = setTimeout(() => banner(null), ms);
+}
 
 const net = new Net({
   welcome(m) {
@@ -33,6 +38,7 @@ const net = new Net({
     sessionStorage.removeItem("token");
     banner(null);
     view.stop(); inMatch = false; closeTie();
+    picker.close();
     show("join");
     $("joinError").textContent = text;
   },
@@ -74,7 +80,7 @@ const net = new Net({
   result(m) {
     const drama = inMatch;
     inMatch = false;
-    if (m.voidReason) { closeTie(); view.stop(); show("lobby"); banner(`${m.voidReason}: 당첨자 없음`); setTimeout(() => banner(null), 5000); return; }
+    if (m.voidReason) { closeTie(); view.stop(); show("lobby"); banner(`${m.voidReason}: 당첨자 없음`, 5000); return; }
     show("game");
     const back = document.createElement("button");
     back.textContent = "대기실로";

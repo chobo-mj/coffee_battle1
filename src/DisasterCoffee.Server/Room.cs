@@ -61,6 +61,12 @@ public sealed class Room(Storage storage)
     /// <summary>네트워크 지연 보정 한도. 이보다 이른 시각을 보내면 서버 시계 기준으로 자른다.</summary>
     const int TieLagMs = 300;
 
+    /// <summary>
+    /// 게임 루프가 이만큼(ms) 돌지 못했으면 서버가 멈췄던 것으로 본다(절전, 과부하 등).
+    /// 멈춘 동안 온 입력은 깨어난 뒤 CatchUpMs 안에 모두 처리되고, VoidStallMs를 넘게 멈췄으면 그 판은 무효다.
+    /// </summary>
+    const int StallMs = 100, CatchUpMs = 500, VoidStallMs = 2000;
+
     /// <summary>도형 그리기에서 안내와 3초 세기를 보여주는 시간.</summary>
     const int DrawingLeadMs = 5000;
     /// <summary>10초에 딱 맞춰 낸 그림이 도착하기를 기다리는 시간.</summary>
@@ -81,7 +87,7 @@ public sealed class Room(Storage storage)
         public World? World => Game as World;
         /// <summary>도형 그리기일 때만 있다.</summary>
         public ShapeGame? Drawing => Game as ShapeGame;
-        public double DrawingMs => Stopwatch.GetElapsedTime(StartedAt).TotalMilliseconds - DrawingLeadMs;
+        public double DrawingMs(long now) => Ms(StartedAt, now) - DrawingLeadMs;
         /// <summary>도형 그리기를 마감한 시각. 그 뒤로는 그림을 받지 않는다.</summary>
         public double? DrawingClosedMs;
         /// <summary>경마일 때만 있다.</summary>
@@ -90,7 +96,7 @@ public sealed class Room(Storage storage)
         /// <summary>탈것 고르기를 마감한 시각. 여기서부터 출발 신호까지 센다.</summary>
         public long? RaceAt;
         /// <summary>출발 신호부터 지난 시간. 출발 전에는 음수다.</summary>
-        public double RaceMs => Stopwatch.GetElapsedTime(RaceAt!.Value).TotalMilliseconds - RaceGame.CountdownTicks * 1000 / Rules.Hz;
+        public double RaceMs(long now) => Ms(RaceAt!.Value, now) - RaceGame.CountdownTicks * 1000 / Rules.Hz;
         public long RaceClock;
         /// <summary>느린 화면을 반영해 지금까지 진행했어야 하는 틱 수.</summary>
         public double RaceDue;
@@ -101,17 +107,22 @@ public sealed class Room(Storage storage)
         public TieBreak? Tie;
         public long TieAt;
         /// <summary>7초 타이머의 현재 값. 시작 전에는 음수다.</summary>
-        public double TieMs => Stopwatch.GetElapsedTime(TieAt).TotalMilliseconds - TieLeadMs;
+        public double TieMs(long now) => Ms(TieAt, now) - TieLeadMs;
+        /// <summary>그림 마감이나 순위 확정으로 승부가 이미 끝났다. 동점이면 7초 맞추기로 다시 이어진다.</summary>
+        public bool Settled => Tie == null && (DrawingClosedMs != null || RaceDecidedAt != null);
     }
 
     public Phase Phase { get; private set; }
 
     public void Load()
     {
+        storage.Changed = Changed;
         var s = storage.Load();
         if (s.Config.Validate(50) == null) config = s.Config;
-        foreach (var p in s.Roster.Take(50))
-            if (NormalizeName(p.Name) is { } name) Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled }, p.Skin, p.Color);
+        // 직접 고친 파일에 같은 사람이 두 번 있으면 결과를 만들 때 구분할 수 없다.
+        foreach (var p in s.Roster.OfType<Profile>().Take(50))
+            if (p.Id is { Length: > 0 } && NormalizeName(p.Name) is { } name && !Taken(name, null) && !slots.Exists(x => x.Id == p.Id))
+                Add(new() { Id = p.Id, Name = name, Code = NewCode(), Enabled = p.Enabled }, p.Skin, p.Color);
     }
 
     void Add(Slot slot, int? skin = null, int? color = null)
@@ -147,7 +158,7 @@ public sealed class Room(Storage storage)
 
     // ───────── 접속 ─────────
 
-    /// <summary>이름, 개인 코드, 재접속 토큰 중 하나로 입장한다. 실패하면 오류 코드를 돌려준다.</summary>
+    /// <summary>방장 키, 코드, 재접속 토큰, 이름 중 하나로 입장한다. 여럿을 보내면 이 순서로 하나만 본다. 실패하면 오류 코드를 돌려준다.</summary>
     public string? Join(Client client, string? code, string? token, string? hostKey, string? name = null, bool auto = false)
     {
         lock (gate)
@@ -172,7 +183,18 @@ public sealed class Room(Storage storage)
                 return null;
             }
             Slot? slot;
-            if (token != null) slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+            if (code != null)
+            {
+                slot = slots.Find(s => Same(code, s.Code));
+                if (slot == null) return "INVALID_CODE";
+                if (slot.Client != null) return "SLOT_TAKEN";
+                token = null;
+            }
+            else if (token != null)
+            {
+                slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+                if (slot == null) return "EXPIRED";
+            }
             else if (name != null)
             {
                 if (NormalizeName(name) is not { } n) return "BAD_NAME";
@@ -187,12 +209,7 @@ public sealed class Room(Storage storage)
                     Save();
                 }
             }
-            else
-            {
-                slot = slots.Find(s => code != null && Same(code, s.Code));
-                if (slot?.Client != null) return "SLOT_TAKEN";
-            }
-            if (slot == null) return token != null ? "EXPIRED" : "INVALID_CODE";
+            else return "INVALID_CODE";
             if (!slot.Enabled) return "NOT_PLAYING";
             if (slot.Client is { } old)
             {
@@ -314,8 +331,9 @@ public sealed class Room(Storage storage)
         {
             if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Tie: { } tie } m) return;
             var i = tie.IndexOf(s.Id);
-            var now = (int)m.TieMs;
-            if (i >= 0 && tie.Stop(i, Math.Clamp(ms, now - TieLagMs, now))) Stopped(tie, i);
+            var now = Stopwatch.GetTimestamp();
+            var latest = (int)m.TieMs(now);
+            if (i >= 0 && tie.Stop(i, Math.Clamp(ms, latest - TieLagMs - (int)Stalled(now), latest))) Stopped(tie, i);
         }
     }
 
@@ -326,7 +344,7 @@ public sealed class Room(Storage storage)
         {
             if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Drawing: { } drawing, Tie: null } m) return;
             var i = Array.IndexOf(m.Slots, s);
-            if (i < 0 || m.DrawingMs < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
+            if (i < 0 || m.DrawingMs(Stopwatch.GetTimestamp()) < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
             if (drawing.Submit(i, [.. xy.Chunk(2).Where(p => p.Length == 2).Select(p => ((double)p[0], (double)p[1]))])) Drawn(m, drawing, i);
         }
     }
@@ -339,7 +357,8 @@ public sealed class Room(Storage storage)
             if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Race: { } race, Tie: null } m) return;
             var i = Array.IndexOf(m.Slots, s);
             if (i < 0) return;
-            s.LastSeen = Stopwatch.GetTimestamp();
+            var now = Stopwatch.GetTimestamp();
+            s.LastSeen = now;
             if (action == "pick")
             {
                 if (m.RaceAt == null && race.Pick(i, value)) Broadcast(new { type = "picked", s.Id, ride = value });
@@ -348,7 +367,7 @@ public sealed class Room(Storage storage)
             if (m.RaceAt == null) return;
             switch (action)
             {
-                case "boost": race.Start(i, Math.Clamp(value, (int)m.RaceMs - TieLagMs, (int)m.RaceMs)); break;
+                case "boost": race.Start(i, Math.Clamp(value, (int)m.RaceMs(now) - TieLagMs - (int)Stalled(now), (int)m.RaceMs(now))); break;
                 case "steer": race.Steer(i, value); break;
                 case "use": race.Use(i); break;
                 case "cheer": race.Cheer(i); break;
@@ -525,24 +544,60 @@ public sealed class Room(Storage storage)
     /// <summary>전용 스레드에서 돈다. 단조 시계 기준으로 밀린 틱을 최대 3개씩 따라잡는다.</summary>
     public void Loop(CancellationToken stop)
     {
+        using var pause = new Pause();
         while (!stop.IsCancellationRequested)
         {
             Tick();
-            Thread.Sleep(4);
+            pause.Wait(4);
         }
         lock (gate)
         {
             if (match != null) Finish("서버 종료로 무효");
-            foreach (var c in Everyone()) c.Send(new { type = "closed" });
+            // 안내를 보내고 바로 닫는다. 그냥 두면 웹 서버가 연결이 끊어지기를 3초까지 기다린다.
+            foreach (var c in Everyone())
+            {
+                c.Send(new { type = "closed" });
+                c.CloseSoon();
+            }
         }
     }
+
+    /// <summary>루프가 이번 바퀴를 시작한 시각. 이번 바퀴의 판단은 모두 이 시각으로 하므로, 도는 중에 멈춰도 다음 바퀴가 알아채고 처리한다.</summary>
+    long tickedAt = Stopwatch.GetTimestamp();
+    /// <summary>마지막으로 멈췄다가 깨어난 시각과 그때 멈췄던 시간(ms)</summary>
+    long wokeAt;
+    double sleptMs;
+
+    static double Ms(long from, long to) => Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
+
+    /// <summary>
+    /// 서버가 멈췄다가 막 깨어났으면 멈췄던 시간(ms), 아니면 0. 그동안 온 입력은 아직 처리되지 않았을 수 있고,
+    /// 늦어진 것이 참가자 탓이 아니므로 그만큼 더 기다리거나 더 이른 시각을 믿어 준다.
+    /// </summary>
+    double Stalled(long now) => Ms(tickedAt, now) is > StallMs and var asleep ? asleep : Ms(wokeAt, now) < CatchUpMs ? sleptMs : 0;
 
     void Tick()
     {
         lock (gate)
         {
-            if (changed && Stopwatch.GetElapsedTime(publishedAt).TotalMilliseconds >= PublishMs) Publish();
+            var now = Stopwatch.GetTimestamp();
+            var (gap, before) = (Ms(tickedAt, now), tickedAt);
+            tickedAt = now;
+            if (gap > StallMs)
+            {
+                (wokeAt, sleptMs) = (now, gap);
+                // 신호를 읽지 못한 것은 서버이므로, 멈춘 시간을 참가자가 조용했던 시간으로 세지 않는다.
+                long Later(long seen) => Math.Max(seen, Math.Min(now, seen + now - before));
+                foreach (var s in slots) (s.LastSeen, s.LastMoved) = (Later(s.LastSeen), Later(s.LastMoved));
+            }
+            if (changed && Ms(publishedAt, now) >= PublishMs) Publish();
             if (match is not { } m) return;
+            // 경기 전부터 멈춰 있던 시간은 빼고 본다.
+            if (!m.Settled && Math.Min(gap, Ms(m.StartedAt, now)) > VoidStallMs)
+            {
+                Finish("서버 지연으로 무효");
+                return;
+            }
             if (m.Tie != null)
             {
                 TieTick(m, m.Tie);
@@ -559,7 +614,7 @@ public sealed class Room(Storage storage)
                 return;
             }
             var world = m.World!;
-            var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt).TotalSeconds * Rules.Hz);
+            var due = (int)(Stopwatch.GetElapsedTime(m.StartedAt, now).TotalSeconds * Rules.Hz);
             if (due - world.Tick > 2 * Rules.Hz)
             {
                 Finish("서버 지연으로 무효");
@@ -585,7 +640,7 @@ public sealed class Room(Storage storage)
     void FinishOrTie(Match m)
     {
         // 7초 맞추기 동안에는 동점자만 신호를 보내므로 그 전에 적어 둔다.
-        m.Auto = [.. m.Slots.Select((s, i) => Away(s) || m.World?.Actors[i].Controller == Controller.Ai)];
+        m.Auto = [.. m.Slots.Select((s, i) => Away(s, tickedAt) || m.World?.Actors[i].Controller == Controller.Ai)];
         var tied = Standings.Tie(m.Game, m.Config.PenaltyCount).Ids;
         if (tied.Count == 0)
         {
@@ -599,7 +654,7 @@ public sealed class Room(Storage storage)
     }
 
     /// <summary>끊겼거나 자동 플레이라서 AI가 대신해야 하는 자리인가 (7초 맞추기, 도형 그리기, 경마)</summary>
-    static bool Away(Slot s) => s.Client == null || s.Auto || Stopwatch.GetElapsedTime(s.LastSeen).TotalSeconds > 3;
+    static bool Away(Slot s, long now) => s.Client == null || s.Auto || Ms(s.LastSeen, now) > 3000;
 
     /// <summary>냈다는 사실만 모두에게 알리고, 점수는 본인에게만 먼저 알린다.</summary>
     void Drawn(Match m, ShapeGame drawing, int i)
@@ -613,34 +668,34 @@ public sealed class Room(Storage storage)
 
     void DrawingTick(Match m, ShapeGame drawing)
     {
-        var ms = m.DrawingMs;
+        var ms = m.DrawingMs(tickedAt);
         if (m.DrawingClosedMs is { } closed)
         {
             if (ms > closed + DrawingShowMs) FinishOrTie(m);
             return;
         }
         for (var i = 0; i < m.Slots.Length; i++)
-            if (Away(m.Slots[i]) && drawing.AiStep(i, ms)) Drawn(m, drawing, i);
-        if (drawing.AllDrawn || ms > ShapeGame.DrawMs + DrawingGraceMs) m.DrawingClosedMs = ms;
+            if (Away(m.Slots[i], tickedAt) && drawing.AiStep(i, ms)) Drawn(m, drawing, i);
+        if (drawing.AllDrawn || ms - Stalled(tickedAt) > ShapeGame.DrawMs + DrawingGraceMs) m.DrawingClosedMs = ms;
     }
 
     void RaceTick(Match m, RaceGame race)
     {
-        var now = Stopwatch.GetTimestamp();
+        var now = tickedAt;
         if (m.RaceAt == null)
         {
-            var ms = Stopwatch.GetElapsedTime(m.StartedAt).TotalMilliseconds;
+            var ms = Ms(m.StartedAt, now);
             // 사람이 모두 골랐으면 더 기다리지 않는다.
-            if (!m.Slots.Where((s, i) => !Away(s) && race.Racers[i].Ride < 0).Any()) m.PickLeftMs = Math.Min(m.PickLeftMs, ms + PickedMs);
-            if (ms < m.PickLeftMs) return;
+            if (!m.Slots.Where((s, i) => !Away(s, now) && race.Racers[i].Ride < 0).Any()) m.PickLeftMs = Math.Min(m.PickLeftMs, ms + PickedMs);
+            if (ms - Stalled(now) < m.PickLeftMs) return;
             race.ClosePicks();
             m.RaceAt = m.RaceClock = now;
-            Broadcast(new { type = "rides", rides = race.Racers.Select(r => r.Ride), startIn = (int)-m.RaceMs });
+            Broadcast(new { type = "rides", rides = race.Racers.Select(r => r.Ride), startIn = (int)-m.RaceMs(Stopwatch.GetTimestamp()) });
             return;
         }
         if (m.RaceDecidedAt is { } decided)
         {
-            if (Stopwatch.GetElapsedTime(decided).TotalMilliseconds > RaceShowMs) FinishOrTie(m);
+            if (Ms(decided, now) > RaceShowMs) FinishOrTie(m);
             return;
         }
         m.RaceDue += Stopwatch.GetElapsedTime(m.RaceClock, now).TotalSeconds * Rules.Hz * (race.Slow ? SlowMotion : 1);
@@ -656,37 +711,36 @@ public sealed class Room(Storage storage)
         for (var n = 0; n < steps; n++)
         {
             for (var i = 0; i < m.Slots.Length; i++)
-                if (Away(m.Slots[i])) race.AiStep(i);
+                if (Away(m.Slots[i], now)) race.AiStep(i);
             race.Step();
         }
         var events = race.TakeEvents();
         if (events.Count > 0) Broadcast(new { type = "race", list = events });
-        var data = RaceSnapshot(race, [.. m.Slots.Select(Away)]);
+        var data = RaceSnapshot(race, [.. m.Slots.Select(s => Away(s, now))]);
         foreach (var c in Everyone()) c.SendSnapshot(data);
         if (race.Decided) m.RaceDecidedAt = now;
     }
 
     void TieTick(Match m, TieBreak tie)
     {
-        var ms = m.TieMs;
+        var (ms, stalled) = (m.TieMs(tickedAt), Stalled(tickedAt));
         for (var i = 0; i < tie.Ids.Count; i++)
         {
             var s = Array.Find(m.Slots, s => s.Id == tie.Ids[i])!;
-            if (Away(s) && tie.AiStep(i, ms)) Stopped(tie, i);
+            if (Away(s, tickedAt) && tie.AiStep(i, ms, stalled)) Stopped(tie, i);
         }
         // 제한 시간 직전에 누른 값이 지연 때문에 버려지지 않게 조금 더 기다린다.
-        if (tie.Finished(ms - TieLagMs)) Finish(null);
+        if (tie.Finished(ms - TieLagMs - stalled)) Finish(null);
     }
 
     void CheckConnections(Match m, World world)
     {
-        var now = Stopwatch.GetTimestamp();
         for (var i = 0; i < m.Slots.Length; i++)
         {
             var s = m.Slots[i];
             if (world.Actors[i].Controller != Controller.Human) continue;
-            var silent = Stopwatch.GetElapsedTime(s.LastSeen, now).TotalSeconds;
-            var idle = Stopwatch.GetElapsedTime(s.LastMoved, now).TotalSeconds;
+            var silent = Stopwatch.GetElapsedTime(s.LastSeen, tickedAt).TotalSeconds;
+            var idle = Stopwatch.GetElapsedTime(s.LastMoved, tickedAt).TotalSeconds;
             if (silent > 1 || idle > 5) world.SetController(i, Controller.Ai);
             else if (silent > .3) world.SetInput(i, 0, 0, false);
         }
@@ -796,8 +850,8 @@ public sealed class Room(Storage storage)
         roundId = m.RoundId,
         commit = m.Commit,
         config = m.Config,
-        pickIn = (int)(m.PickLeftMs - Stopwatch.GetElapsedTime(m.StartedAt).TotalMilliseconds),
-        startIn = m.RaceAt == null ? (int?)null : (int)-m.RaceMs,
+        pickIn = (int)(m.PickLeftMs - Ms(m.StartedAt, Stopwatch.GetTimestamp())),
+        startIn = m.RaceAt == null ? (int?)null : (int)-m.RaceMs(Stopwatch.GetTimestamp()),
         vehicles = Vehicle.All.Select(v => new { v.Key, v.Name, v.About, stats = new[] { v.Speed, v.Accel, v.Stability, v.Boost, v.Luck, v.Quirk }, antics = v.Antics.Select(a => a.Text) }),
         lanes = RaceGame.Lanes,
         finish = race.Finish,
@@ -809,7 +863,7 @@ public sealed class Room(Storage storage)
         roundId = m.RoundId,
         commit = m.Commit,
         config = m.Config,
-        startIn = (int)-m.DrawingMs,
+        startIn = (int)-m.DrawingMs(Stopwatch.GetTimestamp()),
         drawMs = ShapeGame.DrawMs,
         minLength = drawing.MinLength,
         target = drawing.Target,
@@ -831,7 +885,7 @@ public sealed class Room(Storage storage)
     static object TieState(Match m, TieBreak tie, Client client) => new
     {
         type = "tiebreak",
-        startIn = (int)-m.TieMs,
+        startIn = (int)-m.TieMs(Stopwatch.GetTimestamp()),
         target = TieBreak.TargetMs,
         limit = TieBreak.LimitMs,
         ignore = TieBreak.IgnoreMs,

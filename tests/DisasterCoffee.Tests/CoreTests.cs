@@ -216,7 +216,7 @@ public class CoreTests
             Assert.True(list.Count > 5);
             foreach (var x in list)
             {
-                Assert.True(x.Start - x.Warn >= 21, "예고 0.7초 이상");
+                Assert.True(x.Start - x.Warn >= 24, "예고 0.8초 이상");
                 Assert.True(x.End > x.Start && x.End <= (cfg.DurationSeconds - 2) * 30 && x.Warn >= 90);
             }
             var hard = cfg.Difficulty == Difficulty.Hard;

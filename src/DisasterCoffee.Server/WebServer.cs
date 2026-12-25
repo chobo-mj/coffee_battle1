@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -24,6 +25,9 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
     readonly SemaphoreSlim lanGate = new(1);
     WebApplication? local, lan;
     string? lanAddress;
+    /// <summary>이 PC의 네트워크 목록. 찾는 데 20ms쯤 걸리므로 바뀔 때만 다시 찾는다.</summary>
+    volatile object[] adapters = [];
+    readonly Lock finding = new();
     int connections;
 
     public Action Shutdown { get; set; } = () => { };
@@ -61,7 +65,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
         {
             k.AddServerHeader = false;
             k.Limits.MaxRequestBodySize = 0;
-            k.Listen(address, port, o => { if (!loopback && certificate != null) o.UseHttps(certificate); });
+            k.Listen(address, port, o => { if (!loopback && certificate != null) o.UseHttps(certificate, h => h.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13); });
         });
         if (!loopback && certificate != null) builder.WebHost.UseKestrelHttpsConfiguration();
         var app = builder.Build();
@@ -73,12 +77,15 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
     public async Task StartLocal()
     {
         room.NetworkInfo = Info;
+        FindAdapters();
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         local = Build(IPAddress.Loopback, true);
         await local.StartAsync();
     }
 
     public async Task Stop()
     {
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         if (lan != null) await lan.StopAsync(limit.Token);
         if (local != null) await local.StopAsync(limit.Token);
@@ -90,15 +97,27 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
         url = lanAddress == null ? null : $"{(certificate != null ? "https" : "http")}://{hostName ?? lanAddress}:{port}",
         address = lanAddress,
         secure = certificate != null,
-        adapters = Adapters(),
+        adapters,
     };
 
-    static IEnumerable<object> Adapters() =>
-        from nic in NetworkInterface.GetAllNetworkInterfaces()
-        where nic.OperationalStatus == OperationalStatus.Up && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback
-        from ip in nic.GetIPProperties().UnicastAddresses
-        where ip.Address.AddressFamily == AddressFamily.InterNetwork
-        select new { nic.Name, address = ip.Address.ToString() };
+    void FindAdapters()
+    {
+        lock (finding)   // 겹쳐 불려도 나중에 찾은 목록이 남는다
+        {
+            try
+            {
+                adapters = [.. from nic in NetworkInterface.GetAllNetworkInterfaces()
+                               where nic.OperationalStatus == OperationalStatus.Up && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback
+                               from ip in nic.GetIPProperties().UnicastAddresses
+                               where ip.Address.AddressFamily == AddressFamily.InterNetwork
+                               select new { nic.Name, address = ip.Address.ToString() }];
+            }
+            catch (NetworkInformationException) { }   // 바뀌는 중이면 곧 다시 알림이 온다
+        }
+        room.Changed();
+    }
+
+    void OnNetworkChanged(object? sender, EventArgs e) => FindAdapters();
 
     async Task<string?> OpenLan(string? address)
     {
@@ -116,10 +135,11 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
                     .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(u => u.Address.Equals(ip))) return "이 PC의 네트워크 주소가 아니에요.";
             var app = Build(ip, false);
             try { await app.StartAsync(); }
-            catch (Exception e) when (e is IOException or SocketException)
+            catch (Exception e) when (e is IOException or SocketException or InvalidOperationException)
             {
                 await app.DisposeAsync();
-                return $"{address}:{port}을 열지 못했어요. 다른 프로그램이 이미 쓰고 있는지 확인해 주세요.";
+                return e is InvalidOperationException ? "이 인증서로는 접속을 열 수 없어요. 서버 인증용으로 발급한 인증서인지 확인해 주세요."
+                    : $"{address}:{port}을 열지 못했어요. 다른 프로그램이 이미 쓰고 있는지 확인해 주세요.";
             }
             (lan, lanAddress) = (app, address);
             return null;
@@ -127,7 +147,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
         finally
         {
             lanGate.Release();
-            room.Changed();
+            FindAdapters();
         }
     }
 
@@ -203,12 +223,14 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             if (await Read(socket, buffer, hello.Token) is not { } first) return;
             if (Text(first, "type") != "hello") return;
             var error = first.TryGetProperty("v", out var v) && v.GetInt32() == ProtocolVersion ? null : "PROTOCOL_MISMATCH";
-            if (error == null && TooManyFailures(ip)) error = "TOO_MANY_TRIES";
+            // 6자리 코드만 대입을 막는다. 방장 키와 토큰은 대입할 수 없을 만큼 길고, 함께 막으면 열어 둔 옛 방장 창들이 새 방장 창을 막는다.
+            var code = Text(first, "code")?.Trim().ToUpperInvariant();
+            if (error == null && code != null && TooManyFailures(ip)) error = "TOO_MANY_TRIES";
             if (error == null)
             {
-                error = room.Join(client, Text(first, "code")?.Trim().ToUpperInvariant(), Text(first, "token"), Text(first, "hostKey"),
+                error = room.Join(client, code, Text(first, "token"), Text(first, "hostKey"),
                     Text(first, "name"), first.TryGetProperty("auto", out var auto) && auto.GetBoolean());
-                if (error == "INVALID_CODE") Failed(ip);
+                if (code != null && error == "INVALID_CODE") Failed(ip);
             }
             if (error != null)
             {
@@ -264,7 +286,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             case "clearHistory": room.ClearHistory(); return null;
             case "openLan": return await OpenLan(Text(m, "address"));
             case "closeLan": return await OpenLan(null);
-            case "refresh": room.Changed(); return null;
+            case "refresh": FindAdapters(); return null;
             case "shutdown": Shutdown(); return null;
             default: return "알 수 없는 명령이에요.";
         }
