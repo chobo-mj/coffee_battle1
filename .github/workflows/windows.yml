@@ -30,8 +30,22 @@ jobs:
           url=$(grep -o 'http[^ ]*host#[0-9a-f]*' smoke/log.txt | head -1 | tr -d '\r')
           dotnet run -c Release --project tools/Runner -- load "$url" 50 30 1
           test -f smoke/data/history.json
-          # 이미 켜져 있을 때 두 번째 실행은 이유를 알리고 끝나야 한다.
-          ! ./smoke/DisasterCoffee.exe --no-browser --data smoke/data2 < /dev/null
+          # 못 쓰는 포트에서는 이유를 알리고 끝나야 한다. 다른 프로그램이 모든 주소를 독점한 포트는 Windows가 "사용 중"이 아니라 "권한 없음"(AccessDenied)으로 알린다.
+          pwsh -c '$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, 18080); $l.ExclusiveAddressUse = $true; $l.Start(); try { [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 18080).Start() } catch { $_.Exception.InnerException.SocketErrorCode }; Start-Sleep 60' &
+          for i in $(seq 1 30); do (: < /dev/tcp/127.0.0.1/18080) 2> /dev/null && break; sleep 1; done
+          for port in 8080 18080; do
+            timeout 30 ./smoke/DisasterCoffee.exe --no-browser --port $port --data smoke/data2 < /dev/null 2> smoke/error.txt || true
+            grep "$port 포트를 열지 못했어요" smoke/error.txt
+          done
+      - name: 경기 중에 창을 닫아도 기록이 남는지 확인
+        run: |
+          # CI에는 창이 뜨지 않는다. 창 없는 콘솔(conhost --headless)은 입력이 끊기면 창을 닫을 때와 같은 신호(CTRL_CLOSE_EVENT)를 보낸다.
+          sleep 25 | timeout 60 conhost.exe --headless cmd.exe //c 'smoke\DisasterCoffee.exe --no-browser --port 8081 --data smoke/close > smoke/close.txt' > /dev/null &
+          for i in $(seq 1 15); do curl -sf http://127.0.0.1:8081/health && break; sleep 1; done
+          url=$(grep -o 'http[^ ]*host#[0-9a-f]*' smoke/close.txt | head -1 | tr -d '\r')
+          dotnet run -c Release --no-build --project tools/Runner -- load "$url" 5 60 1 || true
+          wait
+          jq -r '.[].status' smoke/close/history.json | grep '서버 종료로 무효'
       - uses: actions/upload-artifact@v4
         with:
           name: DisasterCoffee-win-x64

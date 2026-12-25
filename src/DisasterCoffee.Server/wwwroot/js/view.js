@@ -85,7 +85,9 @@ export class GameView {
     this.alert.hidden = true; this.big.textContent = "";
     this.labels();
     this.resize();
-    if (!this.running) { this.running = true; ready.then(() => requestAnimationFrame(this.frame)); }
+    this.running = true;
+    // 가려진 탭에서는 멈춘 판의 그리기 예약이 그대로 남아 있다. 취소하지 않으면 판이 바뀔 때마다 한 화면을 여러 번 그리게 된다.
+    ready.then(() => { cancelAnimationFrame(this.next); this.next = requestAnimationFrame(this.frame); });
   }
 
   stop() { this.running = false; }
@@ -150,7 +152,7 @@ export class GameView {
 
   frame() {
     if (!this.running) return;
-    requestAnimationFrame(this.frame);
+    this.next = requestAnimationFrame(this.frame);
     if (!this.snaps.length) return;
     const now = performance.now(), last = this.snaps.at(-1);
     // 새 스냅샷이 끊기면 100ms(3틱)까지만 앞서 그리고 멈춘다.

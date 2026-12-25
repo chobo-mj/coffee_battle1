@@ -70,6 +70,15 @@ public sealed class RaceTests
         Assert.Equal(boost, g.Racers[0].BoostUntil > g.Tick ? g.Racers[0].BoostSpeed : 0);
     }
 
+    [Fact] // 한참 달린 뒤에 자리를 넘겨받은 AI가 지나간 시작 부스터까지 챙기지 않는다.
+    public void Ai_taking_over_late_gets_no_start_boost()
+    {
+        var g = New(2, 3);
+        while (g.Tick < 10 * Rules.Hz) g.Step();
+        g.AiStep(0);
+        Assert.Null(g.Racers[0].StartMs);
+    }
+
     [Fact]
     public void Cheer_works_once_and_fails_while_stopped()
     {

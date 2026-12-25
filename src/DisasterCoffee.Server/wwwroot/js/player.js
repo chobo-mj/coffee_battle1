@@ -25,8 +25,8 @@ const banner = text => { $("banner").hidden = !text; $("banner").textContent = t
 const net = new Net({
   welcome(m) {
     me = m.id ?? null;
-    if (m.token) sessionStorage.setItem("token", m.token);
-    history.replaceState(null, "", "/");
+    // 관전자는 토큰이 없으므로 주소를 남겨 두어야 새로고침해도 돌아온다.
+    if (m.token) { sessionStorage.setItem("token", m.token); history.replaceState(null, "", "/"); }
     show("lobby");
   },
   refused(code, text) {
@@ -39,12 +39,14 @@ const net = new Net({
   online(ok, text) { banner(ok ? null : text); },
   lobby(m) {
     lobby = m;
-    if (m.phase === "Lobby" && !inMatch) { closeResult(); show("lobby"); }
+    // 끊긴 사이에 무효가 된 판은 result가 오지 않으므로 여기서도 경기를 정리한다.
+    if (m.phase === "Lobby") { inMatch = false; view.stop(); closeResult(); show("lobby"); }
     renderLobby();
   },
   start(m) {
     closeResult();
     if ($("announce").matches(":popover-open")) $("announce").hidePopover();
+    picker.close();
     inMatch = true;
     actors = m.actors;
     view.root.classList.toggle("noview", m.config.game !== "Disaster");
@@ -152,7 +154,7 @@ $("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); 
 for (const b of $("mode").children) b.onclick = () => net.send({ type: "auto", on: b.dataset.auto === "true" });
 $("joinForm").onsubmit = e => {
   e.preventDefault();
-  const name = $("name").value.trim();
+  const name = $("name").value.trim().normalize();
   $("joinError").textContent = name ? "" : "이름을 넣어 주세요.";
   if (name) net.connect({ name, auto: document.querySelector("[name=mode]:checked").value === "auto" });
 };
@@ -160,6 +162,8 @@ setInterval(() => { $("net").textContent = net.rtt >= 0 ? `연결 좋음 ${net.r
 
 const release = captureKeys(net, () => inMatch && !tie && !shape && !race && me !== null);
 
+// 이미 열린 탭에 링크를 붙여 넣으면 # 뒤만 바뀌어 브라우저가 페이지를 다시 읽지 않는다.
+addEventListener("hashchange", () => location.reload());
 // 개인 링크나 관전 링크(#코드), 또는 이전 접속 정보가 있으면 바로 들어간다.
 const code = location.hash.slice(1), token = sessionStorage.getItem("token");
 if (code) net.connect({ code });

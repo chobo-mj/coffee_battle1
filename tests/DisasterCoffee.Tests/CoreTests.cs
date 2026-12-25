@@ -129,6 +129,16 @@ public class CoreTests
         Assert.Equal(Rules.DashTicks, dashing);
     }
 
+    [Theory, InlineData(1e-200, 0), InlineData(1e-170, 1e-170), InlineData(1e300, 1e300)] // 제곱하면 0이나 무한대가 되는 값
+    public void Extreme_input_does_not_teleport(double x, double y)
+    {
+        var w = Empty(2);
+        Place(w, 0, 100, 100); Place(w, 1, 600, 400);
+        w.SetInput(0, x, y, true);
+        w.Step();
+        Assert.Equal((100, 100), (w.Actors[0].X, w.Actors[0].Y));
+    }
+
     [Fact] // PHY-02
     public void Fifty_actors_in_one_point_stay_finite_and_inside_with_limited_push()
     {

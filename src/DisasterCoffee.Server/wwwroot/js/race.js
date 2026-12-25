@@ -22,8 +22,8 @@ const loaded = async () => {
   return { sheet, bg, map };
 };
 let assets, loading;
-/** 경마를 처음 할 때만 그림을 받는다. */
-const load = () => loading ??= loaded().then(a => assets = a);
+/** 경마를 처음 할 때만 그림을 받는다. 받다가 끊겼으면 다음에 다시 받는다. */
+const load = () => loading ??= loaded().then(a => assets = a, e => { loading = null; throw e; });
 
 /** 높이나 너비 중 큰 쪽이 size가 되게, (x, y)를 가운데 아래로 해서 그린다. */
 function stamp(g, name, x, y, size) {

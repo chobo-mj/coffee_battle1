@@ -45,6 +45,7 @@ export function showResult(root, r, { myId, drama, calm, buttons }) {
       }
       if (!skip) { stage.replaceChildren(el("div", "winner", "?")); await wait(800); }   // 이때 큰북이 크게 한 번 울린다
       skipper.remove();
+      if (!box.isConnected) return;   // 연출 중에 새 판이 시작됐다
     }
     const mine = losers.some(x => x.id === myId);
     title.textContent = mine ? "커피 잘 마실게요!" : losers.length === 1 ? "커피 담당 확정!" : `커피 담당 ${losers.length}명 확정!`;

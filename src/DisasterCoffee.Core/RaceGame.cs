@@ -400,7 +400,8 @@ public sealed class RaceGame : IRound
     {
         var r = Racers[i];
         if (Decided || r.FinishedAt != null) return;
-        if (r.StartMs == null && Tick * 1000 / Rules.Hz >= r.AiStart) Start(i, r.AiStart);
+        // 누르려던 순간이 지난 뒤에 넘겨받았으면 시작 부스터는 없다.
+        if (r.StartMs == null && Tick * 1000 / Rules.Hz - r.AiStart is >= 0 and < 100) Start(i, r.AiStart);
         if (Tick < 0) return;
         if (r.Item != Item.None && Tick >= r.AiUse)
         {
