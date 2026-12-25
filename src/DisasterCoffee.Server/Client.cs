@@ -36,6 +36,9 @@ public sealed class Client(WebSocket socket, bool viaLoopback)
 
     public void Close() => closed.Cancel();
 
+    /// <summary>방금 보낸 안내가 나갈 시간을 주고 닫는다.</summary>
+    public void CloseSoon() => closed.CancelAfter(100);
+
     public async Task SendLoop()
     {
         try

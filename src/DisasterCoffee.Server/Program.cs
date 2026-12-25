@@ -52,9 +52,9 @@ room.Load();
 using var stop = new CancellationTokenSource();
 var server = new WebServer(room, port, cert, Option("--hostname")) { Shutdown = stop.Cancel };
 try { await server.StartLocal(); }
-catch (IOException)
+catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
 {
-    Console.Error.WriteLine($"{port} 포트를 이미 다른 프로그램이 쓰고 있어요. 이 게임이 이미 켜져 있는지 확인하거나 --port 로 다른 포트를 지정해 주세요.");
+    Console.Error.WriteLine($"{port} 포트를 열지 못했어요. 다른 프로그램이 이미 쓰고 있거나 Windows가 막아 둔 포트예요. 이 게임이 이미 켜져 있는지 확인하거나 --port 로 다른 포트를 지정해 주세요.");
     if (!Console.IsInputRedirected) { Console.Error.WriteLine("아무 키나 누르면 닫혀요."); Console.ReadKey(); }
     return 1;
 }
@@ -77,8 +77,12 @@ if (!args.Contains("--no-browser"))
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; stop.Cancel(); });
+// 창을 닫으면 Windows는 이 처리가 끝나는 즉시 프로그램을 없앤다. 종료 안내와 기록이 나갈 때까지 붙잡아 둔다.
+using var told = new ManualResetEventSlim();
+using var close = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGHUP, c => { c.Cancel = true; stop.Cancel(); told.Wait(3000); });
 stop.Token.WaitHandle.WaitOne();
 loop.Join(2000);
 await Task.Delay(200);
+told.Set();
 await server.Stop();
 return 0;

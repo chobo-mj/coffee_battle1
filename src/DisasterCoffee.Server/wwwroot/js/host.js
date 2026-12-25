@@ -50,8 +50,14 @@ const net = new Net({
     const id = sessionStorage.getItem("hostPlay");
     if (id) net.send({ type: "play", id });
   },
-  host(m) { state = m; if (inMatch && view.info) view.setMe(m.me); render(); },
-  reply(m) { if (m.error) banner(m.error, 4000); },
+  host(m) {
+    state = m;
+    // 끊긴 사이에 무효가 된 판은 result가 오지 않으므로 여기서도 경기를 정리한다.
+    if (inMatch && m.phase === "Lobby") { inMatch = false; view.stop(); closeResult(); show("room"); }
+    if (inMatch && view.info) view.setMe(m.me);
+    render();
+  },
+  reply(m) { if (m.error) { banner(m.error, 4000); render(); } },   // 받아들여지지 않은 값을 화면에 남기지 않는다
   start(m) { closeResult(); inMatch = true; actors = m.actors;
     view.root.classList.toggle("noview", m.config.game !== "Disaster");
     if (m.config.game !== "Disaster") {
@@ -135,7 +141,7 @@ function rosterRow(s) {
   const on = el("input"); on.type = "checkbox"; on.checked = s.enabled; on.ariaLabel = `${s.name} 참가`;
   on.onchange = () => net.send({ type: "edit", id: s.id, enabled: on.checked });
   const name = el("input", "name"); name.value = s.name; name.dataset.id = s.id; name.ariaLabel = "이름";
-  name.onchange = () => net.send({ type: "edit", id: s.id, name: name.value });
+  name.onchange = () => net.send({ type: "edit", id: s.id, name: name.value.normalize() });
   const status = el("span", s.connected ? "on-line" : "off-line", !s.enabled ? "쉬는 중" : !s.connected ? "미접속 (자동)" : `${s.id === state.me ? "방장 (나)" : s.auto ? "접속 (자동)" : s.ready ? "준비 완료" : "직접 플레이"}${s.rtt >= 0 ? ` ${s.rtt}ms` : ""}`);
   const link = el("button", "ghost", "개인 링크"), again = el("button", "ghost", "내보내기"), remove = el("button", "ghost", "삭제");
   link.title = "이 사람만 쓰는 링크. 경기 중에 브라우저를 껐을 때도 이 링크로 돌아올 수 있어요.";
@@ -209,7 +215,14 @@ function render() {
   }) : [el("li", "hint", "아직 기록이 없어요.")]));
 }
 
-$("addForm").onsubmit = e => { e.preventDefault(); if ($("names").value.trim()) net.send({ type: "add", names: $("names").value }); $("names").value = ""; };
+$("addForm").onsubmit = e => {
+  e.preventDefault();
+  const m = { type: "add", names: $("names").value.trim().normalize() };
+  // 서버는 4KiB를 넘는 메시지를 받으면 연결을 끊는다.
+  if (new Blob([JSON.stringify(m)]).size > 4096) { banner("한 번에 넣기에는 너무 길어요. 나눠서 넣어 주세요.", 4000); return; }
+  if (m.names) net.send(m);
+  $("names").value = "";
+};
 $("lan").onclick = () => net.send(state.network.open ? { type: "closeLan" } : { type: "openLan", address: $("adapter").value });
 $("copyUrl").onclick = () => copy(state.network.url);
 $("copySpectator").onclick = () => copy(`${base()}/#${state.spectatorCode}`);
@@ -225,6 +238,8 @@ $("shutdown").onclick = () => { if (confirm("서버를 끄면 모두의 접속�
 
 const release = captureKeys(net, () => inMatch && !tie && !shape && !race && !!state?.me);
 
+// 이미 열린 탭에 새 방장 주소를 붙여 넣으면 # 뒤만 바뀌어 브라우저가 페이지를 다시 읽지 않는다.
+addEventListener("hashchange", () => location.reload());
 const key = location.hash.slice(1) || sessionStorage.getItem("hostKey");
 if (key) { sessionStorage.setItem("hostKey", key); history.replaceState(null, "", "/host"); net.connect({ hostKey: key }); }
 else banner("서버 창에 나온 방장 주소로 열어 주세요.");

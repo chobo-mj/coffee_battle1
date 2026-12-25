@@ -10,6 +10,7 @@ const ERRORS = {
   ROOM_LOCKED: "지금 경기 중이에요. 이번 판이 끝나면 들어올 수 있어요.",
   ROOM_FULL: "자리가 꽉 찼어요. (최대 50명)",
   REMOVED: "방장이 접속을 해제했어요.",
+  REPLACED: "다른 창에서 이어서 접속했어요. 이 창은 닫아도 돼요.",
   PROTOCOL_MISMATCH: "화면이 예전 버전이에요. 새로고침(F5)해 주세요.",
   TOO_MANY_TRIES: "너무 많이 틀렸어요. 1분 뒤에 다시 시도해 주세요.",
 };
@@ -20,6 +21,7 @@ export class Net {
   connect(credentials) {
     this.credentials = credentials;
     this.stopped = false;
+    if (this.ws?.readyState < 2) return;   // 들어가기를 연달아 눌러도 연결은 하나만 쓴다
     const ws = this.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
     ws.binaryType = "arraybuffer";
     ws.onopen = () => this.send({ type: "hello", v: 1, ...this.credentials });

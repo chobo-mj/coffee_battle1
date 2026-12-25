@@ -146,7 +146,7 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .winner .face { width: 120px; height: 120px; }
 .winners.many .winner { font-size: 16px; padding: 4px 10px; border-width: 3px; } .winners.many .face { width: 56px; height: 56px; }
 .winner small { font-size: .62em; }
-.ranks { list-style: none; columns: 3; column-gap: 20px; width: min(860px, 92vw); max-height: 30vh; overflow: auto; font-size: 15px; }
+.ranks { list-style: none; padding: 2px; columns: 3; column-gap: 20px; width: min(860px, 92vw); max-height: 30vh; overflow: auto; font-size: 15px; }
 .ranks li { break-inside: avoid; display: flex; gap: 8px; padding: 0 8px; border-radius: 6px; }
 .ranks li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ranks .danger { background: var(--coral-d); } .ranks .self { outline: 2px solid var(--gold); }

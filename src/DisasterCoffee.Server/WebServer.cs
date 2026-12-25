@@ -116,7 +116,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
                     .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(u => u.Address.Equals(ip))) return "이 PC의 네트워크 주소가 아니에요.";
             var app = Build(ip, false);
             try { await app.StartAsync(); }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or SocketException)
             {
                 await app.DisposeAsync();
                 return $"{address}:{port}을 열지 못했어요. 다른 프로그램이 이미 쓰고 있는지 확인해 주세요.";

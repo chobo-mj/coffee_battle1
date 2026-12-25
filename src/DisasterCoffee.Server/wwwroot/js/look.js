@@ -12,6 +12,7 @@ export function lookPicker(send) {
   let now = null;
   return {
     open() { box.showModal(); },
+    close() { box.close(); },
     update(look) {
       if (!look) { now = null; box.close(); return; }
       if (now && now.skin === look.skin && now.color === look.color && now.prop === look.prop) return;

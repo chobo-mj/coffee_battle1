@@ -5,9 +5,10 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 - GET / : 로비/게임 페이지, /assets/* 정적 파일, GET /health : 일반 상태와 protocolVersion만 공개(인명/설정/주소 제외).
 - GET /ws : WS upgrade; Origin과 Host 검증. 첫 메시지 hello에 이름(+직접/자동), 개인 코드, 재접속 토큰 또는 방장 키를 담는다(URL query 금지), 5초 내 실패 시 close. 인증 전 상태 미공개. 이름 선택만으로 타인 캐릭터 제어 불가.
 - 기본 접속은 공용 주소에서 이름을 넣는 방식이다. 명단에 있는 이름이면 그 자리로, 없으면 새 자리로 들어간다. 접속 중인 이름은 NAME_TAKEN, 경기 중에는 ROOM_LOCKED(이름만으로 남의 캐릭터를 가져갈 수 없다), 50명이 차면 ROOM_FULL. 이름은 본인 확인 수단이 아니므로 사칭은 방장이 내보내기로 처리한다.
-- 방장 연결은 play 명령으로 빈 자리 하나를 맡아 직접 뛸 수 있다. 규칙과 판정은 다른 참가자와 같다.
-- 개인 링크(경기 중 복귀용)와 관전 링크는 `주소/#코드`. # 뒤는 서버로 전송되지 않아 로그에 남지 않는다.
+- 방장 연결은 play 명령으로 빈 자리 하나를 맡아 직접 뛸 수 있다. 규칙과 판정은 다른 참가자와 같다. 경기 중에 다시 맡으면(새로고침) host와 전체 상태를 다시 보내 뛰는 사람 화면으로 바꾼다.
+- 개인 링크(경기 중 복귀용)와 관전 링크는 `주소/#코드`. # 뒤는 서버로 전송되지 않아 로그에 남지 않는다. 관전자는 토큰이 없으므로 주소에 코드를 남겨 새로고침해도 돌아온다. 이미 열린 탭에 링크를 붙여 넣으면 화면이 스스로 다시 읽는다.
 - 참가 코드는 그 자리가 비어 있을 때만 다시 쓸 수 있다(탭을 닫아도 본인이 복귀 가능). 접속 중이면 SLOT_TAKEN.
+- 같은 토큰으로 다시 들어오면(탭 복제, 끊긴 줄 모르는 재접속) 새 연결만 살린다. 이전 연결에는 REPLACED를 보내고 0.1초 뒤 닫는다. 이 안내를 받은 화면은 다시 접속하지 않는다.
 - 방장 화면(/host)은 127.0.0.1 전용 서버에만 있고, 실행할 때마다 바뀌는 128비트 키가 필요하다. 참가자용 서버는 방장이 고른 NIC에 따로 열린다.
 - 네트워크 참가자에게 방장 API 없음. 관전자도 승인된 관전 코드 필요, 최대 5명. 신규 참가는 경기 중이 아닐 때만.
 
@@ -18,14 +19,14 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | C→S hello | v, code / token / hostKey | 인증·버전 확인 |
 | C→S ready | ready | 경기 중이 아닐 때 자기 자리만 |
 | C→S look | skin(0..14), color(0..4) | 경기 중이 아닐 때 자기 자리만. 범위 밖은 무시. 장식(prop)은 서버가 정해 lobby/host/start/result의 look에 담는다 |
-| C→S input | x, y(-1..1), dash | 경기 중 자기 캐릭터만, 벡터 정규화 |
+| C→S input | x, y(-1..1), dash | 경기 중 자기 캐릭터만, 벡터 정규화. 길이 0.001 미만은 멈춤 |
 | C→S auto | on | 본인 자동/직접 전환 |
 | C→S stop | ms | 7초 맞추기에서 자기 타이머 정지. 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |
 | C→S draw | points(x, y 번갈아, 0~1000 정수) | 도형 그리기에서 자기 그림, 시작 뒤 첫 번째만 인정. 점수는 서버가 계산 |
 | C→S pick / steer / boost / use / cheer | value(탈것 번호, 방향 ±1, 출발 신호와의 차이 ms) | 경마 조작. pick은 고르는 동안, 나머지는 달리는 동안만. boost는 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정 |
 | C→S ping | t, rtt | pong으로 RTT 추정 |
-| S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송 |
-| S→C lobby | phase, slots, config | 변경 시 |
+| S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송. 방장에게는 그보다 host를 먼저 |
+| S→C lobby | phase, slots, config | 변경 시. 끊긴 사이에 무효가 된 판은 result가 오지 않으므로, phase가 Lobby면 화면이 경기를 정리한다 |
 | S→C start | roundId, commit, config, w, h, startTick, endTick, actors | 경기 시작 또는 재접속 |
 | S→C hazards | list | 예고가 시작된 재난의 전체 도형. 이후 움직임은 양쪽이 같은 식으로 계산 |
 | S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 벌점, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
@@ -40,7 +41,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C result | ranking, seed, commit, configHash, voidReason | 확정 결과 하나, 재접속 시 재전송 |
 | S→C error/pong/closed | code 또는 t | 토큰/스택 미표시 |
 
-재난 snapshot에는 이미 공개된 예고 위치/geometry, start/end tick, 현재 방향만 포함. 미래 재난 목록, AI 내부 RNG, 시드 미포함. 대기실 join 실패는 INVALID_CODE / SLOT_TAKEN / ROOM_LOCKED / PROTOCOL_MISMATCH. 중도 신규 접속은 기존 슬롯 resume 또는 새 관전자만. protocolVersion 불일치 시 명확히 재접속 안내.
+재난 snapshot에는 이미 공개된 예고 위치/geometry, start/end tick, 현재 방향만 포함. 미래 재난 목록, AI 내부 RNG, 시드 미포함. 대기실 join 실패는 INVALID_CODE / SLOT_TAKEN / ROOM_LOCKED / PROTOCOL_MISMATCH, 들어온 뒤에 끊는 이유는 REMOVED(내보냄) / REPLACED(다른 창). 중도 신규 접속은 기존 슬롯 resume 또는 새 관전자만. protocolVersion 불일치 시 명확히 재접속 안내.
 서버에서 mode/actor ownership는 세션으로 결정하며 payload에 있는 actorId, position, score, hit 요청은 허용하지 않는다.
 
 ## 연결·인계
@@ -49,7 +50,7 @@ Resume token은 128비트 CSPRNG, 자리당 유효 토큰 하나, 코드로 새�
 
 ## 송신·검증·실패
 - 서버 30Hz, snapshot 30Hz, client requestAnimationFrame 60FPS 목표. 약 53ms 보간 버퍼, 최신 tick 차로 타이머, 입력 직후 로컬 방향 애니메이션; M2는 판정 예측 없이 보간(나중에 reconciliation 선택). 250ms 이상 스냅샷 없음이면 연결 지연 표시, 보외 최대 100ms.
-- 한 연결당 메시지 평균 60/s, 개인 code 실패 5회/분 제한 + 전역 제한. 클라이언트 WS 메시지 최대 4KiB, snapshot 최대 64KiB, 유한 값/문자열 길이/JSON depth 제한. 잘못된 메시지는 폐기/반복 시 close. 입력 큐는 슬롯별 마지막 axis와 중복 제거 dash edge 1개.
+- 한 연결당 메시지 평균 60/s, 개인 code 실패 5회/분 제한 + 전역 제한. 클라이언트 WS 메시지 최대 4KiB(넘으면 연결을 끊으므로 명단 붙여넣기는 화면이 먼저 크기를 잰다), snapshot 최대 64KiB, 유한 값/문자열 길이/JSON depth 제한. 잘못된 메시지는 폐기/반복 시 close. 입력 큐는 슬롯별 마지막 axis와 중복 제거 dash edge 1개.
 - snapshot 송신 큐 1(최신값 덮어쓰기), 제어/결과 큐 최대 256; 느린 소비자는 2초 초과 시 연결 취소, AI. 결과는 fullSync로 복구. 오래된 seq/roundId/generation 거부.
 - 50명 + 관전자 5명 목표, 전체 연결 80개 제한. 브라우저 WS가 회사 보안에 막히면 정책 담당과 협의; 임의 터널링/방화벽 우회 금지. 필요시 승인된 HTTP polling fallback 별도 설계(이 PR은 미구현).
-- 이름 1~20 표시 문자, trim/NFC, 제어문자 제외; textContent 사용. CSP self-only, no external assets, frame-ancestors none, no eval. 시크릿 로그 금지. HTTP는 민감 정보 미수집, 전송 암호화 없음 명시.
+- 이름 1~20 표시 문자, trim, 제어문자 제외. NFC는 화면이 보내기 전에 맞춘다(서버는 InvariantGlobalization이라 Normalize가 동작하지 않는다). textContent 사용. CSP self-only, no external assets, frame-ancestors none, no eval. 시크릿 로그 금지. HTTP는 민감 정보 미수집, 전송 암호화 없음 명시.

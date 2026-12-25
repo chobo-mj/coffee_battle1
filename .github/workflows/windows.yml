@@ -30,8 +30,22 @@ jobs:
           url=$(grep -o 'http[^ ]*host#[0-9a-f]*' smoke/log.txt | head -1 | tr -d '\r')
           dotnet run -c Release --project tools/Runner -- load "$url" 50 30 1
           test -f smoke/data/history.json
-          # 이미 켜져 있을 때 두 번째 실행은 이유를 알리고 끝나야 한다.
-          ! ./smoke/DisasterCoffee.exe --no-browser --data smoke/data2 < /dev/null
+          # 이미 쓰는 포트와 Windows가 막아 둔 포트에서는 이유를 알리고 끝나야 한다.
+          netsh int ipv4 add excludedportrange protocol=tcp startport=18080 numberofports=1
+          for port in 8080 18080; do
+            ./smoke/DisasterCoffee.exe --no-browser --port $port --data smoke/data2 < /dev/null 2> smoke/error.txt || true
+            grep "$port 포트를 열지 못했어요" smoke/error.txt
+          done
+      - name: 경기 중에 창을 닫아도 기록이 남는지 확인
+        shell: pwsh
+        run: |
+          $server = Start-Process smoke/DisasterCoffee.exe '--no-browser --port 8081 --data smoke/close' -RedirectStandardOutput smoke/close.txt -PassThru
+          for ($i = 0; $i -lt 30 -and -not $url; $i++) { Start-Sleep 1; $url = (Select-String 'http\S+host#\w+' smoke/close.txt).Matches.Value }
+          Start-Process dotnet "run -c Release --no-build --project tools/Runner -- load $url 5 60 1" -NoNewWindow
+          Start-Sleep 15
+          if (-not $server.CloseMainWindow() -or -not $server.WaitForExit(10000)) { throw '창을 닫지 못했어요.' }
+          $status = (Get-Content smoke/close/history.json -Raw | ConvertFrom-Json).status
+          if ($status -ne '서버 종료로 무효') { throw "기록: $status" }
       - uses: actions/upload-artifact@v4
         with:
           name: DisasterCoffee-win-x64

@@ -102,6 +102,12 @@ public sealed class ServerTests : IAsyncLifetime
         return (h, [.. s.EnumerateArray().Select(x => x.GetProperty("code").GetString()!)], [.. s.EnumerateArray().Select(x => x.GetProperty("id").GetString()!)]);
     }
     static string Error(JsonElement? m) => m!.Value.GetProperty("code").GetString()!;
+    HistoryEntry Saved()
+    {
+        var s = new Storage(dir);
+        s.Load();
+        return Assert.Single(s.History);
+    }
 
     [Fact] // NET-01
     public async Task Roster_rules_and_wrong_codes()
@@ -249,6 +255,37 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("무효", r.GetProperty("voidReason").GetString());
     }
 
+    [Fact] // 탭을 복제하면 두 화면이 같은 토큰을 쓴다. 말없이 끊으면 서로 다시 붙으며 끝없이 밀어낸다.
+    public async Task Duplicated_tab_tells_the_old_one_to_step_back()
+    {
+        var (_, codes, _) = await Roster(2);
+        using var old = await Join(codes[0]);
+        var token = (await old.Wait("welcome"))!.Value.GetProperty("token").GetString();
+        using var tab = await Hello(new { type = "hello", v = 1, token });
+        Assert.Equal("REPLACED", Error(await old.Wait("error")));
+        Assert.Null(await old.Wait("never"));                  // 안내를 보낸 뒤 서버가 닫는다
+        await tab.Send(new { type = "ping", t = 1, rtt = 0 });
+        Assert.NotNull(await tab.Wait("pong"));
+    }
+
+    [Fact] // 방장 화면은 새로고침한 뒤에야 캐릭터를 다시 맡는다. 그때 경기를 다시 받아야 고르고 그릴 수 있다.
+    public async Task Host_retaking_a_character_gets_the_match_again()
+    {
+        var (h, _, ids) = await Roster(3);
+        await h.Send(new { type = "config", config = new { game = "Race" } });
+        await h.Send(new { type = "play", id = ids[0] });
+        await h.Send(new { type = "start" });
+        await h.Wait("start");
+        h.Dispose();
+        await Task.Delay(200);
+        using var again = await Host();
+        await again.Wait("start");
+        await again.Send(new { type = "play", id = ids[0] });
+        await again.Wait("host", m => m.TryGetProperty("me", out var me) && me.GetString() == ids[0]);
+        Assert.NotNull(await again.Wait("start"));
+        await again.Send(new { type = "abort" });
+    }
+
     [Fact] // 동점이면 7초 맞추기로 가른다. 누른 시각은 서버가 확인하고, 자동 자리는 AI가 누른다.
     public async Task Tie_is_settled_by_the_seven_second_game()
     {
@@ -293,6 +330,35 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.InRange(r[0].GetProperty("stopMs").GetInt32(), 4900, 5500);
         Assert.Equal([true, false, false], r.Select(x => x.GetProperty("penalty").GetBoolean()));
         Assert.InRange(r.Single(x => x.GetProperty("id").GetString() == ids[2]).GetProperty("stopMs").GetInt32(), 6800, 7200);
+        Assert.All(Saved().Rows, x => Assert.True(x.Auto));     // 7초 맞추기만 직접 했을 뿐 경기는 AI가 뛰었다
+    }
+
+    [Fact] // 7초 맞추기 동안에는 동점자만 신호를 보낸다. 그사이 조용한 사람이 자동 플레이로 기록되면 통계에서 빠진다.
+    public async Task Playing_by_hand_counts_even_when_others_settle_a_tie()
+    {
+        var (h, codes, _) = await Roster(3);
+        await h.Send(new { type = "config", config = new { game = "Shape" } });
+        await h.Wait("host", m => m.GetProperty("config").GetProperty("game").GetString() == "Shape");
+        using var a = await Join(codes[0]);
+        using var b = await Join(codes[1]);
+        using var c = await Join(codes[2]);
+        foreach (var x in new[] { a, b, c }) await x.Wait("welcome");
+        static async Task Beat(int ms, params Bot[] bots)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < ms) { foreach (var x in bots) await x.Send(new { type = "input", x = 0, y = 0, dash = false }); await Task.Delay(100); }
+        }
+        static object Circle(int r) => new { type = "draw", points = Enumerable.Range(0, 60).SelectMany(i => new[] { (int)(500 + r * Math.Cos(i * Math.Tau / 59)), (int)(500 + r * Math.Sin(i * Math.Tau / 59)) }) };
+        await h.Send(new { type = "start" });
+        await Beat((await a.Wait("start"))!.Value.GetProperty("startIn").GetInt32() + 300, a, b, c);
+        await a.Send(Circle(300));
+        await b.Send(Circle(30));                              // 너무 작아서 둘 다 0점
+        await c.Send(Circle(30));
+        await Beat(2000, a, b, c);
+        await Beat((await b.Wait("tiebreak"))!.Value.GetProperty("startIn").GetInt32() + 1200, b, c);
+        foreach (var x in new[] { b, c }) await x.Send(new { type = "stop", ms = 1200 });
+        await h.Wait("result");
+        Assert.All(Saved().Rows, x => Assert.False(x.Auto));
     }
 
     [Fact] // 경마: 고르기 → 출발 → 결승. 조작은 정해진 때만 통하고, 순위는 서버가 정한다.
@@ -474,6 +540,9 @@ public sealed class ServerTests : IAsyncLifetime
         var blocked = new Storage(Path.Combine(d, "settings.json", "sub"));
         blocked.Save(new(1, new(), []));
         Assert.Contains("실패", blocked.Warning);
+        File.Delete(Path.Combine(d, "settings.json"));
+        blocked.Save(new(1, new(), []));
+        Assert.Null(blocked.Warning);                          // 다시 저장되면 경고를 거둔다
     }
 
     [Fact]

@@ -103,6 +103,7 @@ public sealed class World : IRound
     {
         var len = Math.Sqrt(x * x + y * y);
         if (len > 1) { x /= len; y /= len; }
+        else if (len < .001) x = y = 0;   // 제곱하면 0이 되는 값으로 방향을 구하면 위치가 NaN이나 무한대가 된다
         a.MoveX = x;
         a.MoveY = y;
         a.DashQueued |= dash && a.Alive;

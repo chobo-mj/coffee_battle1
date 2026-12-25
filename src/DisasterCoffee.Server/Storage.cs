@@ -17,9 +17,11 @@ public sealed class Storage(string directory)
 {
     const int KeepDays = 30;
     readonly Lock gate = new();
+    readonly HashSet<string> unsaved = [];
     List<HistoryEntry> history = [];
+    string? broken;
 
-    public string? Warning { get; private set; }
+    public string? Warning { get { lock (gate) return unsaved.Count > 0 ? "파일 저장에 실패했어요. 프로그램을 끄면 명단과 기록이 사라져요." : broken; } }
     public IReadOnlyList<HistoryEntry> History { get { lock (gate) return [.. history]; } }
 
     public Settings Load()
@@ -60,7 +62,7 @@ public sealed class Storage(string directory)
         {
             // 손상된 원본을 덮어쓰지 않도록 옆에 보관한다.
             try { File.Copy(path, path + ".broken", true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
-            Warning = $"{name}을 읽지 못했어요. 원본은 {name}.broken 으로 보관했어요.";
+            broken = $"{name}을 읽지 못했어요. 원본은 {name}.broken 으로 보관했어요.";
             return null;
         }
     }
@@ -75,10 +77,11 @@ public sealed class Storage(string directory)
                 var path = Path.Combine(directory, name);
                 File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(value, Json.Options));
                 File.Move(path + ".tmp", path, true);
+                unsaved.Remove(name);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Warning = "파일 저장에 실패했어요. 프로그램을 끄면 명단과 기록이 사라져요.";
+                unsaved.Add(name);
             }
         }
     }

@@ -96,6 +96,8 @@ public sealed class Room(Storage storage)
         public double RaceDue;
         public long? RaceDecidedAt;
         public int Announced;
+        /// <summary>경기가 끝난 순간 AI가 맡고 있던 자리. 통계에서 본인 실력으로 치지 않는다.</summary>
+        public bool[] Auto = [];
         public TieBreak? Tie;
         public long TieAt;
         /// <summary>7초 타이머의 현재 값. 시작 전에는 음수다.</summary>
@@ -134,11 +136,11 @@ public sealed class Room(Storage storage)
     static string NewId() => Guid.NewGuid().ToString("N")[..12];
     static string NewCode() => RandomNumberGenerator.GetString(CodeAlphabet, 6);
 
-    /// <summary>표시 문자 1~20자, 제어 문자 금지. 잘못된 이름이면 null.</summary>
+    /// <summary>표시 문자 1~20자, 제어 문자 금지. 잘못된 이름이면 null. 서버의 Normalize는 InvariantGlobalization이라 아무 일도 하지 않으므로 NFC로 맞추는 일은 화면이 보내기 전에 한다.</summary>
     public static string? NormalizeName(string? raw)
     {
         if (raw is null || raw.Length > 200) return null;
-        var name = raw.Trim().Normalize(NormalizationForm.FormC);
+        var name = raw.Trim();
         if (name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator)) return null;
         return new StringInfo(name).LengthInTextElements is >= 1 and <= 20 ? name : null;
     }
@@ -156,8 +158,8 @@ public sealed class Room(Storage storage)
                 client.Role = Role.Host;
                 watchers.Add(client);
                 client.Send(new { type = "welcome", role = "host" });
+                client.Send(HostState(client));   // 경기나 결과를 그리려면 내 캐릭터부터 알아야 한다
                 SendFullSync(client);
-                client.Send(HostState(client));
                 return null;
             }
             if (code != null && Same(code, SpectatorCode))
@@ -192,7 +194,12 @@ public sealed class Room(Storage storage)
             }
             if (slot == null) return token != null ? "EXPIRED" : "INVALID_CODE";
             if (!slot.Enabled) return "NOT_PLAYING";
-            slot.Client?.Close();   // 같은 토큰으로 다시 오면 새 연결만 살린다.
+            if (slot.Client is { } old)
+            {
+                // 같은 토큰으로 다시 오면 새 연결만 살린다. 이유를 알려야 밀려난 화면이 다시 붙어 새 화면을 밀어내지 않는다.
+                old.Send(new { type = "error", code = "REPLACED" });
+                old.CloseSoon();
+            }
             if (token == null) slot.Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
             slot.Client = client;
             if (token == null) slot.Auto = auto;
@@ -247,6 +254,12 @@ public sealed class Room(Storage storage)
                 slot.Ready = true;
                 slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
                 client.Slot = slot;
+                if (match != null)
+                {
+                    // 새로고침한 방장 화면은 구경하는 사람으로 경기를 받았으므로, 이제 뛰는 사람으로 다시 보낸다.
+                    client.Send(HostState(client));
+                    SendFullSync(client);
+                }
             }
             Changed();
             return null;
@@ -364,7 +377,7 @@ public sealed class Room(Storage storage)
 
     void SetController(Slot s, Controller c)
     {
-        if (match == null) return;
+        if (match is not { Tie: null }) return;   // 7초 맞추기 때는 이미 경기가 끝났다
         var i = Array.IndexOf(match.Slots, s);
         if (i >= 0) match.World?.SetController(i, c);
     }
@@ -571,6 +584,8 @@ public sealed class Room(Storage storage)
 
     void FinishOrTie(Match m)
     {
+        // 7초 맞추기 동안에는 동점자만 신호를 보내므로 그 전에 적어 둔다.
+        m.Auto = [.. m.Slots.Select((s, i) => Away(s) || m.World?.Actors[i].Controller == Controller.Ai)];
         var tied = Standings.Tie(m.Game, m.Config.PenaltyCount).Ids;
         if (tied.Count == 0)
         {
@@ -687,9 +702,7 @@ public sealed class Room(Storage storage)
         var ranking = voidReason == null ? m.Game.Ranking(m.Tie) : [];
         int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
         int IndexOf(RankEntry r) => Array.FindIndex(m.Slots, s => s.Id == r.Id);
-        // 끝날 때 AI가 맡고 있던 판은 통계에서 본인 실력으로 치지 않는다.
-        bool Auto(int i) => Away(m.Slots[i]) || m.World?.Actors[i].Controller == Controller.Ai;
-        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)), Auto(IndexOf(r)))).ToList();
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)), m.Auto[IndexOf(r)])).ToList();
         storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
         Phase = voidReason == null ? Phase.Result : Phase.Lobby;
         object result = new
