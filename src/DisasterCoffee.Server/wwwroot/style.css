@@ -49,8 +49,8 @@ input:focus, textarea:focus { border-color: var(--ink); outline: none; }
 .rules li { display: flex; justify-content: space-between; border-bottom: 2px dotted var(--line); padding: 2px 0; }
 kbd { font: inherit; font-size: 14px; background: #fff; border: 2px solid var(--ink); border-bottom-width: 4px; border-radius: 6px; padding: 0 6px; margin: 0 1px; }
 
-.hostgrid { display: grid; grid-template-columns: minmax(520px, 1.5fr) minmax(330px, 1fr) minmax(200px, .7fr); gap: 16px; padding: 0 24px 24px; align-items: start; }
-.net { display: flex; gap: 8px; align-items: center; flex: 1; justify-content: center; }
+.hostgrid { display: grid; grid-template-columns: minmax(520px, 1.5fr) minmax(370px, 1fr) minmax(200px, .7fr); gap: 16px; padding: 0 24px 24px; align-items: start; }
+.net { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; justify-content: center; }
 .net select { width: auto; max-width: 260px; }
 .net .pill { user-select: all; white-space: nowrap; }
 #warning { padding: 0 24px; }
@@ -69,7 +69,7 @@ td button { font-size: 14px; padding: 1px 6px; border-width: 2px; }
 .field { margin-bottom: 6px; }
 .field > span { display: block; font-size: 15px; color: var(--soft); }
 .seg { display: flex; gap: 4px; }
-.seg button { flex: 1; background: #fff; color: var(--ink); border-color: var(--line); padding: 4px 6px; }
+.seg button { flex: 1; background: #fff; color: var(--ink); border-color: var(--line); padding: 4px 6px; word-break: keep-all; overflow-wrap: anywhere; }
 .seg button[aria-pressed=true] { background: var(--gold); border-color: var(--ink); }
 .step { display: flex; gap: 8px; align-items: center; }
 .step output { min-width: 3.5em; text-align: center; font-size: 20px; }
@@ -126,6 +126,7 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .board li.self { outline: 2px solid var(--gold); }
 .board li.gap { justify-content: center; opacity: .6; }
 .alert { left: calc(50% + 124px); top: 8px; font-size: 19px; background: rgba(201, 69, 47, .92); white-space: nowrap; }
+@media (max-width: 1050px) { .alert { left: auto; right: 6px; top: auto; bottom: 8px; width: 146px; white-space: normal; text-align: center; word-break: keep-all; } }   /* 순위 상자와 겹치지 않게 그 아래 빈 곳으로 */
 .bigtext { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font-size: 130px; text-align: center; -webkit-text-stroke: 14px var(--ink); paint-order: stroke fill; }
 .bigtext.small { font-size: 60px; }
 .pop { animation: pop .45s cubic-bezier(.2, 1.6, .4, 1); }
@@ -138,15 +139,17 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .calm .edge.beat { animation: none; opacity: .4; }
 .calm .pop, .calm .winner { animation: none; }
 
-.result { position: absolute; inset: 0; background: rgba(42, 23, 17, .86); display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; z-index: 5; }
+.result { position: absolute; inset: 0; background: rgba(42, 23, 17, .86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; z-index: 5; }
+/* 자리가 모자라면 순위표가 먼저 줄어든다. 담당 이름과 단추는 가려지면 안 된다 */
+.result > * { flex: none; } .result > .ranks, .result > .gallery { flex: 0 1 auto; } .result > .proof[open] { flex: 0 .3 auto; min-height: 60px; overflow: auto; padding: 5px; }
 .result h2 { font-size: 40px; text-align: center; }
-.winners { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; max-width: 900px; max-height: 44vh; overflow: auto; }
+.winners { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; max-width: min(1120px, 100%); max-height: 44vh; overflow: auto; }
 .winner { display: grid; justify-items: center; background: var(--gold); color: var(--ink); border: 4px solid var(--ink); border-radius: 22px; padding: 10px 20px; font-size: 26px; animation: pop .5s cubic-bezier(.2, 1.6, .4, 1); }
 .winner.still { animation: none; }
 .result .ghost { color: #fff; border-color: #fff; }
 .winner .face { width: 120px; height: 120px; }
 .winners.many .winner { font-size: 16px; padding: 4px 10px; border-width: 3px; } .winners.many .face { width: 56px; height: 56px; }
-.winner small { font-size: .62em; }
+.winner small { font-size: .62em; max-width: 19em; text-align: center; word-break: keep-all; }
 .ranks { list-style: none; padding: 2px; columns: 3; column-gap: 20px; width: min(860px, 92vw); max-height: 30vh; overflow: auto; font-size: 15px; }
 .ranks li { break-inside: avoid; display: flex; gap: 8px; padding: 0 8px; border-radius: 6px; }
 .ranks li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -157,10 +160,10 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .clock span { width: .62em; text-align: center; } .clock .dot { width: .3em; }
 .tiebreak .clock.stopped { color: #8df0b8; }
 .tiebreak .tiehint { font-size: 28px; min-height: 1.5em; }
-.contenders { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; max-width: 960px; max-height: 32vh; overflow: hidden; }
+.contenders { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; max-width: 1040px; max-height: 32vh; overflow: hidden; }
 .contender { display: grid; justify-items: center; border: 3px solid #8a6a58; border-radius: 16px; padding: 6px 14px; font-size: 18px; }
 .contender .face { width: 72px; height: 72px; }
-.contender small { color: #ffdfa8; }
+.contender small { color: #ffdfa8; } .contender span:not(.face) { max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contender.self { border-color: var(--gold); }
 .contender.done { background: var(--mint); } .contender.done small { color: #fff; }
 .contenders.many .contender { padding: 2px 8px; font-size: 14px; border-width: 2px; } .contenders.many .face { width: 36px; height: 36px; }
@@ -177,7 +180,7 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .mypoints.top { top: 14px; bottom: auto; } .mypoints b { font-size: 60px; line-height: 1.1; font-weight: normal; } .mypoints span { font-size: 20px; }
 .shapestage .bigtext.faint { opacity: .28; }
 .paper { display: block; width: min(calc(100vh - 24px), 58vw); aspect-ratio: 1; border: 4px solid var(--ink); border-radius: 18px; cursor: crosshair; touch-action: none; }
-.drawers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; max-height: 76vh; overflow: hidden; }
+.drawers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; max-height: min(76vh, calc(100vh - 170px)); overflow: hidden; }
 .drawers li { display: flex; align-items: center; gap: 4px; border: 2px solid #8a6a58; border-radius: 9px; padding: 0 7px; font-size: 14px; opacity: .6; }
 .drawers .face { width: 24px; height: 24px; } .drawers .done { background: var(--mint); opacity: 1; } .drawers .self { border-color: var(--gold); }
 .shapeside button { background: #5e3c2f; border-color: #8a6a58; font-size: 14px; }
@@ -199,7 +202,12 @@ button.wide { width: 100%; margin-bottom: 8px; }
 .proof { font-size: 13px; color: #d9c0ad; max-width: 860px; }
 .proof code { word-break: break-all; user-select: all; }
 .result .row button { font-size: 20px; }
-@media (max-width: 1100px) { .hostgrid { grid-template-columns: 1fr 1fr; } }
+.bar button, .row button { white-space: nowrap; flex: none; }
+/* 세 칸이 다 들어가지 않으면 두 칸으로. 명단은 한 줄에 들어갈 만큼은 늘 차지한다 */
+@media (max-width: 1185px) { .hostgrid { grid-template-columns: 1.25fr minmax(0, 1fr); } }
+@media (max-width: 1000px) { #settings .seg button { font-size: 14px; padding: 4px 2px; } }
+/* 방장 화면 위쪽: 좁으면 네트워크와 참가 주소를 아랫줄로 내린다 */
+@media (max-width: 1200px) { #room .bar { flex-wrap: wrap; } #room .bar h2 { margin-right: auto; } .net { order: 1; flex: 1 0 100%; } }
 .modes { border: 0; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .modes legend { padding: 0; }
 .modes input { position: absolute; opacity: 0; width: 1px; }
@@ -233,17 +241,32 @@ h3.row { margin-top: 0; }
 .ride { display: grid; grid-template-rows: minmax(0, 1fr) auto 1.4em; justify-items: center; align-items: center; background: #5e3c2f; border-color: #8a6a58; padding: 8px 4px 4px; font-size: 17px; min-height: 0; }
 .ride .raceicon { object-fit: contain; min-height: 0; } .ride small { color: #ffdfa8; font-size: 13px; }
 .ride[aria-pressed=true] { background: var(--coral-d); border-color: var(--gold); }
-.rideinfo { background: var(--paper); color: var(--ink); border-radius: 18px; padding: 12px; display: grid; justify-items: center; align-content: center; gap: 4px; text-align: center; min-height: 0; }
-.rideinfo .raceicon { width: 150px; height: 150px; } .rideinfo h3 { font-size: 26px; }
+/* 자리가 모자라면 탈것 그림이 먼저, 그다음 능력치 육각형이 줄어든다 */
+.rideinfo { background: var(--paper); color: var(--ink); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; min-height: 0; }
+.rideinfo > * { flex: none; } .rideinfo > .raceicon { width: 150px; height: 150px; flex: 0 3 auto; min-height: 0; object-fit: contain; } .rideinfo > .radar { flex: 0 1 auto; min-height: 0; } .rideinfo h3 { font-size: 26px; }
 .radar { width: 290px; } .radar .web { fill: none; stroke: #d9c3a8; } .radar .area { fill: rgba(242, 100, 75, .45); stroke: var(--coral-d); stroke-width: 3; stroke-linejoin: round; } .radar text { font-size: 15px; fill: var(--ink); }
 .pickfoot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; } .pickwho { font-size: 20px; color: var(--gold); flex: 1; } .pickfoot span { color: #d9bfa9; font-size: 15px; }
-.racealert { position: absolute; top: 15%; left: 50%; transform: translateX(-50%); background: var(--coral-d); border: 3px solid #fff; border-radius: 16px; padding: 6px 24px; font-size: 32px; white-space: nowrap; }
+.racealert { position: absolute; top: 15%; left: 50%; transform: translateX(-50%); background: var(--coral-d); border: 3px solid #fff; border-radius: 16px; padding: 6px 24px; font-size: 32px; width: max-content; max-width: calc(100% - 340px); text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
 .raceplace { position: absolute; left: 20px; top: 12px; background: rgba(74, 44, 32, .85); border-radius: 16px; padding: 4px 18px; display: grid; text-align: center; }
 .raceplace b { font-size: 52px; line-height: 1.05; font-weight: normal; color: var(--gold); } .raceplace.danger { background: var(--coral-d); } .raceplace.danger b { color: #fff; }
 .racehint { position: absolute; left: 0; right: 0; bottom: 84px; text-align: center; font-size: 22px; pointer-events: none; text-shadow: 0 0 4px var(--ink), 0 0 4px var(--ink), 0 0 4px var(--ink); }
-.racebar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 12px; }
+.racebar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 12px; width: max-content; }
 .racebar button { display: flex; align-items: center; gap: 10px; background: rgba(74, 44, 32, .9); border-color: #8a6a58; padding: 5px 14px; min-width: 210px; height: 72px; font-size: 19px; text-align: left; }
 .racebar kbd { color: var(--ink); margin-left: auto; } .racebar .raceicon { width: 54px; height: 54px; } .racebar small { display: block; font-size: 13px; color: #ffdfa8; white-space: nowrap; }
 .racebar .itembox { min-width: 290px; } .racebar .itembox.full { background: var(--mint); border-color: var(--gold); }
 .racetools { position: absolute; right: 14px; top: 12px; display: grid; gap: 6px; } .racetools button { background: #5e3c2f; border-color: #8a6a58; font-size: 14px; }
 .winner .raceicon { width: 90px; height: 90px; margin-top: -26px; } .ranks .raceicon { width: 26px; height: 26px; vertical-align: middle; margin-right: 6px; }
+
+/* 낮은 창(1366×768을 125~150%로 확대). 시계와 그림을 줄여 이름과 단추가 들어갈 자리를 만든다 */
+@media (max-height: 600px) {
+  .result h2 { font-size: 32px; }
+  .winner { font-size: 20px; padding: 6px 14px; } .winner .face, .result .winners:not(.many) .drawing { width: 76px; height: 76px; }
+  .winner .raceicon { width: 60px; height: 60px; margin-top: -20px; }
+  .tiebreak .clock { font-size: 24vh; }
+  .contender { padding: 2px 8px; font-size: 14px; border-width: 2px; } .contender .face { width: 36px; height: 36px; }
+  .racealert { font-size: 24px; }
+}
+@media (max-height: 500px) {
+  .winners { max-height: 38vh; } .winners.many { max-height: 34vh; }
+  .shapecount { font-size: 120px; } .rideinfo > .raceicon, .winner .raceicon { display: none; }
+}
