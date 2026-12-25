@@ -474,7 +474,7 @@ public sealed class Room(Storage storage)
             match = new(roundId, game, playing, seed, MatchConfig.Commit(roundId, config.Hash(ids), seed), config, now);
             Phase = Phase.Playing;
             lastResult = null;
-            Changed();
+            Publish();   // 시작 알림보다 먼저 간다
             Broadcast(RoundStart(match));
             return null;
         }
@@ -528,6 +528,7 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
+            if (changed && Stopwatch.GetElapsedTime(publishedAt).TotalMilliseconds >= PublishMs) Publish();
             if (match is not { } m) return;
             if (m.Tie != null)
             {
@@ -861,10 +862,21 @@ public sealed class Room(Storage storage)
         stats = Stats.From(storage.History),
     };
 
+    const int PublishMs = 50;
+    bool changed;
+    long publishedAt;
+
+    /// <summary>바뀐 상태는 모아서 보낸다. 50명이 한꺼번에 들어올 때 매번 보내면 전송이 밀려 2초 제한에 걸린 연결이 끊긴다.</summary>
     public void Changed()
+    {
+        lock (gate) changed = true;
+    }
+
+    void Publish()
     {
         lock (gate)
         {
+            (changed, publishedAt) = (false, Stopwatch.GetTimestamp());
             Broadcast(LobbyState());
             foreach (var w in watchers)
                 if (w.Role == Role.Host) w.Send(HostState(w));
