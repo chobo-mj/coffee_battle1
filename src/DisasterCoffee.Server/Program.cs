@@ -40,6 +40,8 @@ if (args.Contains("--help"))
     return 0;
 }
 
+// 값을 빠뜨린 채 넘어가면 --cert를 준 줄 알고 암호화 없이 열게 된다.
+if (args is [.., "--port" or "--data" or "--cert" or "--hostname"]) return Fail($"{args[^1]} 뒤에 값을 넣어 주세요.");
 if (!int.TryParse(Option("--port") ?? "8080", out var port) || port is < 1 or > 65535) return Fail("포트 번호가 올바르지 않아요. 1~65535 사이의 숫자를 넣어 주세요.");
 var data = Option("--data")?.Trim() is { Length: > 0 } folder ? Path.GetFullPath(folder)
     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DisasterCoffee");
@@ -56,8 +58,15 @@ if (Option("--cert") is { } file)
 }
 
 using var storage = new Storage(data);
+// 안내 창을 열어 둔 채 다시 켜도 되게 저장 폴더를 놓아주고, Windows가 키 저장소에 만들어 둔 개인 키 파일도 지운다.
+int GiveUp(string reason)
+{
+    storage.Dispose();
+    cert?.Dispose();
+    return Fail(reason);
+}
 if (!storage.Acquire())
-    return Fail("재난 커피가 이미 켜져 있어요. 먼저 켠 검은 창을 확인해 주세요. 하나 더 켜려면 --port 와 --data 로 다른 포트와 다른 저장 폴더를 지정해 주세요.");
+    return GiveUp("재난 커피가 이미 켜져 있어요. 먼저 켠 검은 창을 확인해 주세요. 하나 더 켜려면 --port 와 --data 로 다른 포트와 다른 저장 폴더를 지정해 주세요.");
 var room = new Room(storage);
 room.Load();
 using var stop = new CancellationTokenSource();
@@ -65,8 +74,7 @@ var server = new WebServer(room, port, cert, Option("--hostname")) { Shutdown = 
 try { await server.StartLocal(); }
 catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
 {
-    storage.Dispose();   // 이 안내 창을 열어 둔 채 다른 포트로 다시 켜도 저장 폴더를 쓸 수 있게 놓아준다
-    return Fail($"{port} 포트를 열지 못했어요. 다른 프로그램이 이미 쓰고 있거나 Windows가 막아 둔 포트예요. 이 게임이 이미 켜져 있는지 확인하거나 --port 로 다른 포트를 지정해 주세요.");
+    return GiveUp($"{port} 포트를 열지 못했어요. 다른 프로그램이 이미 쓰고 있거나 Windows가 막아 둔 포트예요. 이 게임이 이미 켜져 있는지 확인하거나 --port 로 다른 포트를 지정해 주세요.");
 }
 
 var loop = new Thread(() => room.Loop(stop.Token)) { Name = "game", Priority = ThreadPriority.AboveNormal };
@@ -95,7 +103,7 @@ loop.Join(2000);
 var sent = Task.Delay(200);   // 종료 안내가 나갈 시간
 storage.Dispose();
 await sent;
-cert?.Dispose();              // Windows가 키 저장소에 만들어 둔 개인 키 파일도 함께 지워진다
+cert?.Dispose();              // 개인 키 파일도 함께 지워진다
 told.Set();
 await server.Stop();
 return 0;

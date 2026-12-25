@@ -50,7 +50,7 @@ Resume token은 128비트 CSPRNG, 자리당 유효 토큰 하나, 코드로 새�
 
 ## 송신·검증·실패
 - 서버 30Hz, snapshot 30Hz, client requestAnimationFrame 60FPS 목표. 약 53ms 보간 버퍼, 최신 tick 차로 타이머, 입력 직후 로컬 방향 애니메이션; M2는 판정 예측 없이 보간(나중에 reconciliation 선택). 250ms 이상 스냅샷 없음이면 연결 지연 표시(재난 커피와 경마, 다시 오고 0.7초 뒤 지운다), 보외 최대 100ms.
-- 한 연결당 메시지 평균 60/s, 개인 code 실패 5회/분 제한 + 전역 제한. 클라이언트 WS 메시지 최대 4KiB(넘으면 연결을 끊으므로 명단 붙여넣기는 화면이 먼저 크기를 잰다), snapshot 최대 64KiB, 유한 값/문자열 길이/JSON depth 제한. 잘못된 메시지는 폐기/반복 시 close. 입력 큐는 슬롯별 마지막 axis와 중복 제거 dash edge 1개.
+- 한 연결당 메시지 평균 60/s. 틀린 개인·관전 코드는 PC(IP)마다 1분에 5번까지이고 넘으면 맞는 코드도 TOO_MANY_TRIES로 거절한다. 128비트인 방장 키와 토큰, 그리고 이름은 세지 않고 막지도 않는다(전에 열어 둔 방장 창들이 새 방장 창을 막으면 안 된다). hello에 여럿을 담으면 방장 키, 코드, 토큰, 이름 순서로 하나만 본다. 클라이언트 WS 메시지 최대 4KiB(넘으면 연결을 끊으므로 명단 붙여넣기는 화면이 먼저 크기를 잰다), snapshot 최대 64KiB, 유한 값/문자열 길이/JSON depth 제한. 잘못된 메시지는 폐기/반복 시 close. 입력 큐는 슬롯별 마지막 axis와 중복 제거 dash edge 1개.
 - snapshot 송신 큐 1(최신값 덮어쓰기), 제어/결과 큐 최대 256; 느린 소비자는 2초 초과 시 연결 취소, AI. 결과는 fullSync로 복구. 오래된 seq/roundId/generation 거부.
 - 50명 + 관전자 5명 목표, 전체 연결 80개 제한. 브라우저 WS가 회사 보안에 막히면 정책 담당과 협의; 임의 터널링/방화벽 우회 금지. 필요시 승인된 HTTP polling fallback 별도 설계(이 PR은 미구현).
 - 이름 1~20 표시 문자, trim, 제어문자 제외. NFC는 화면이 보내기 전에 맞춘다(서버는 InvariantGlobalization이라 Normalize가 동작하지 않는다). textContent 사용. CSP self-only, no external assets, frame-ancestors none, no eval. 시크릿 로그 금지. HTTP는 민감 정보 미수집, 전송 암호화 없음 명시.

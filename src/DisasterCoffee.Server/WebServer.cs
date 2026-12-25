@@ -223,12 +223,14 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             if (await Read(socket, buffer, hello.Token) is not { } first) return;
             if (Text(first, "type") != "hello") return;
             var error = first.TryGetProperty("v", out var v) && v.GetInt32() == ProtocolVersion ? null : "PROTOCOL_MISMATCH";
-            if (error == null && TooManyFailures(ip)) error = "TOO_MANY_TRIES";
+            // 6자리 코드만 대입을 막는다. 방장 키와 토큰은 대입할 수 없을 만큼 길고, 함께 막으면 열어 둔 옛 방장 창들이 새 방장 창을 막는다.
+            var code = Text(first, "code")?.Trim().ToUpperInvariant();
+            if (error == null && code != null && TooManyFailures(ip)) error = "TOO_MANY_TRIES";
             if (error == null)
             {
-                error = room.Join(client, Text(first, "code")?.Trim().ToUpperInvariant(), Text(first, "token"), Text(first, "hostKey"),
+                error = room.Join(client, code, Text(first, "token"), Text(first, "hostKey"),
                     Text(first, "name"), first.TryGetProperty("auto", out var auto) && auto.GetBoolean());
-                if (error == "INVALID_CODE") Failed(ip);
+                if (code != null && error == "INVALID_CODE") Failed(ip);
             }
             if (error != null)
             {

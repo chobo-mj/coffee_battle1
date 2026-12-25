@@ -151,8 +151,30 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Null(Room.NormalizeName("가\u202E나"));
         Assert.Null(Room.NormalizeName(new string('가', 21)));
         Assert.Equal("가나", Room.NormalizeName("  가나 "));
-        for (var i = 0; i < 5; i++) Assert.Equal("INVALID_CODE", Error(await (await Join("ZZZZZZ")).Wait("error")));
-        Assert.Equal("TOO_MANY_TRIES", Error(await (await Join(codes[0])).Wait("error")));
+    }
+
+    [Fact] // 코드만 대입을 막는다. 며칠 치 옛 방장 창이 한꺼번에 다시 붙어도 새 방장 창이 막히면 안 된다.
+    public async Task Guessing_codes_is_limited_without_locking_out_others()
+    {
+        var (_, codes, _) = await Roster(2);
+        async Task<string> Try(object hello) { using var b = await Hello(hello); return Error(await b.Wait("error")); }
+        for (var i = 0; i < 6; i++) Assert.Equal("INVALID_CODE", await Try(new { type = "hello", v = 1, hostKey = "old" }));
+        using var player = await Join(codes[0]);
+        var token = (await player.Wait("welcome"))!.Value.GetProperty("token").GetString();
+
+        for (var i = 0; i < 3; i++) Assert.Equal("INVALID_CODE", await Try(new { type = "hello", v = 1, code = "ZZZZZZ" }));
+        // 다른 것을 곁들여도 틀린 코드는 틀린 코드로 센다.
+        Assert.Equal("INVALID_CODE", await Try(new { type = "hello", v = 1, code = "ZZZZZZ", token }));
+        Assert.Equal("INVALID_CODE", await Try(new { type = "hello", v = 1, code = "ZZZZZZ", name = "새사람" }));
+        Assert.Equal("TOO_MANY_TRIES", await Try(new { type = "hello", v = 1, code = codes[1] }));
+        Assert.Equal("TOO_MANY_TRIES", await Try(new { type = "hello", v = 1, code = room.SpectatorCode, token }));
+
+        using var host = await Host();
+        Assert.NotNull(await host.Wait("welcome"));
+        using var again = await Hello(new { type = "hello", v = 1, token });
+        Assert.NotNull(await again.Wait("welcome"));
+        using var named = await Hello(new { type = "hello", v = 1, name = "새사람" });
+        Assert.NotNull(await named.Wait("welcome"));
     }
 
     [Fact] // 공용 주소로 들어와 이름과 직접/자동을 고른다. 방장도 한 자리를 맡아 뛴다.
@@ -637,6 +659,35 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("\"id\":\"a\"", File.ReadAllText(Path.Combine(folder, "settings.json")));
     }
 
+    [Fact] // 직접 고친 파일은 알아볼 수 있는 데까지 읽는다. 빠진 줄 하나 때문에 켜지지 않거나 방장 화면이 막히면 안 된다.
+    public void Hand_edited_files_are_read_as_far_as_possible()
+    {
+        var d = Path.Combine(dir, "edited");
+        Directory.CreateDirectory(d);
+        void Put(string name, string text, bool bom = false) => File.WriteAllText(Path.Combine(d, name), text, new UTF8Encoding(bom));
+        string Entry(string id, string rows) => $$"""{"roundId":"{{id}}","atUtc":"{{DateTime.UtcNow:O}}","status":"완료","config":{},"commit":"","seed":"","rows":{{rows}}}""";
+        Put("history.json", $"[null,{Entry("1", "null")},{Entry("2", "[null]")},{Entry("3", """[{"name":null}]""")},{Entry("4", """[{"name":"가","penalty":true},{"name":"나"}]""")}]");
+        // 메모장 등으로 저장하면 앞에 표시(BOM)가 붙을 수 있다.
+        Put("settings.json", """{"version":2,"config":{},"roster":[null,{"id":"a","name":"가"},{"id":"a","name":"나"},{"id":"b","name":"가"},{"id":"c"},{"name":"라"},{"id":"d","name":"다"}]}""", true);
+        using (var s = new Storage(d))
+        {
+            var edited = new Room(s);
+            edited.Load();
+            Assert.Null(s.Warning);
+            Assert.Equal("4", Assert.Single(s.History).RoundId);
+            Assert.Equal(2, Stats.From(s.History).Count);
+            Assert.Null(edited.AddPlayers("마"));
+        }
+        using (var s = new Storage(d)) Assert.Equal(["가", "다", "마"], s.Load().Roster.Select(p => p.Name));
+
+        Put("history.json", "[");
+        Put("settings.json", "");
+        using var both = new Storage(d);
+        Assert.Empty(both.Load().Roster);
+        Assert.Contains("history.json, settings.json", both.Warning);
+        Assert.Equal("[", File.ReadAllText(Path.Combine(d, "history.json.broken")));
+    }
+
     [Fact] // STORE-01: 백신 등이 잡고 있어 읽지 못한 파일을 빈 내용으로 덮어쓰면 명단과 기록을 모두 잃는다.
     public void Files_that_cannot_be_read_are_left_alone()
     {
@@ -662,6 +713,25 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.True(s.Flush());
         Assert.Equal("[]", Text("history.json"));
         Assert.Equal(settings, Text("settings.json"));
+    }
+
+    [Fact] // STORE-01: 켤 때는 없던 파일이 나중에 나타나면(늦게 연결된 드라이브 등) 읽은 적 없는 내용이므로 덮어쓰지 않는다.
+    public void Files_that_appear_later_are_not_overwritten()
+    {
+        var d = Path.Combine(dir, "late");
+        var changes = 0;
+        using var s = new Storage(d) { Changed = () => Interlocked.Increment(ref changes) };
+        Assert.Empty(s.Load().Roster);
+        Directory.CreateDirectory(d);
+        File.WriteAllText(Path.Combine(d, "settings.json"), "원본");
+        s.Save(new(Settings.Current, new(), [new("a", "가", true)]));
+        s.Add(new("1", DateTime.UtcNow, "완료", new(), "", "", []));
+        Assert.True(s.Flush());
+        Assert.Equal("원본", File.ReadAllText(Path.Combine(d, "settings.json")));
+        Assert.Contains("\"roundId\":\"1\"", File.ReadAllText(Path.Combine(d, "history.json")));   // 없던 파일은 새로 쓴다
+        Assert.Contains("settings.json 파일을 읽지 못했어요", s.Warning);
+        Assert.Equal(1, Volatile.Read(ref changes));
+        Assert.Equal(2, Directory.GetFiles(d).Length);         // 쓰다 만 임시 파일도 남기지 않는다
     }
 
     [Fact] // DEP-02: 둘이 같은 파일에 쓰면 나중에 쓴 쪽이 다른 쪽의 기록을 지운다.

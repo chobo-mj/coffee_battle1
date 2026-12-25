@@ -158,7 +158,7 @@ public sealed class Room(Storage storage)
 
     // ───────── 접속 ─────────
 
-    /// <summary>이름, 개인 코드, 재접속 토큰 중 하나로 입장한다. 실패하면 오류 코드를 돌려준다.</summary>
+    /// <summary>방장 키, 코드, 재접속 토큰, 이름 중 하나로 입장한다. 여럿을 보내면 이 순서로 하나만 본다. 실패하면 오류 코드를 돌려준다.</summary>
     public string? Join(Client client, string? code, string? token, string? hostKey, string? name = null, bool auto = false)
     {
         lock (gate)
@@ -183,7 +183,18 @@ public sealed class Room(Storage storage)
                 return null;
             }
             Slot? slot;
-            if (token != null) slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+            if (code != null)
+            {
+                slot = slots.Find(s => Same(code, s.Code));
+                if (slot == null) return "INVALID_CODE";
+                if (slot.Client != null) return "SLOT_TAKEN";
+                token = null;
+            }
+            else if (token != null)
+            {
+                slot = slots.Find(s => s.Token != null && Same(token, s.Token));
+                if (slot == null) return "EXPIRED";
+            }
             else if (name != null)
             {
                 if (NormalizeName(name) is not { } n) return "BAD_NAME";
@@ -198,12 +209,7 @@ public sealed class Room(Storage storage)
                     Save();
                 }
             }
-            else
-            {
-                slot = slots.Find(s => code != null && Same(code, s.Code));
-                if (slot?.Client != null) return "SLOT_TAKEN";
-            }
-            if (slot == null) return token != null ? "EXPIRED" : "INVALID_CODE";
+            else return "INVALID_CODE";
             if (!slot.Enabled) return "NOT_PLAYING";
             if (slot.Client is { } old)
             {

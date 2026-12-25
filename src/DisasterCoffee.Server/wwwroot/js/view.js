@@ -505,7 +505,7 @@ export class GameView {
     const risk = a.damage === 0 ? 0 : clamp(a.damage / Math.max(1, this.cut), 0, 1);
     this.riskFill.style.transform = `scaleX(${risk})`;
     this.riskFill.classList.toggle("full", risk === 1);
-    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? "아직 모두 0점" : `커피 담당까지 ${this.cut - a.damage}점`);
+    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? (this.most === 0 ? "아직 모두 0점" : "0점끼리 7초 대결") : `커피 담당까지 ${this.cut - a.damage}점`);
     if (this.hp !== a.hp) { this.hp = a.hp; [...this.hearts.children].forEach((c, i) => c.classList.toggle("lost", i >= a.hp)); }
     setText(this.scoreValue, a.damage);
     this.meterFill.style.transform = `scaleX(${1 - a.cool / 75})`;
@@ -517,7 +517,7 @@ export class GameView {
     const rows = last.actors.map((a, i) => ({ i, damage: a.damage })).sort((a, b) => b.damage - a.damage || a.i - b.i);
     rows.forEach(r => { r.rank = rows.findIndex(x => x.damage === r.damage) + 1; });
     const k = config.penaltyCount, cut = rows[k - 1].damage, max = Math.max(1, rows[0].damage);
-    this.cut = cut;
+    this.cut = cut; this.most = rows[0].damage;
     const mine = rows.find(r => r.i === this.me);
     const shown = this.me < 0 ? rows.slice(0, Math.max(12, k + 2)) : rows.slice(0, Math.min(12, k + 2));
     if (mine && !shown.includes(mine)) shown.push(null, mine);

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using DisasterCoffee.Core;
 
@@ -27,10 +28,13 @@ public sealed class Storage : IDisposable
     readonly Dictionary<string, object> pending = [];
     /// <summary>읽지 못했고 옆에 보관하지도 못한 파일. 덮어쓰면 원본을 잃으므로 이번에는 쓰지 않는다.</summary>
     readonly HashSet<string> untouched = [];
+    /// <summary>내용을 읽었거나 보관했거나 직접 쓴 파일. 이것만 덮어쓴다.</summary>
+    readonly HashSet<string> ours = [];
+    /// <summary>내용이 깨져서 옆에 보관하고 새로 시작한 파일</summary>
+    readonly HashSet<string> broken = [];
     readonly Timer writer;
     List<HistoryEntry> history = [];
     FileStream? owner;
-    string? broken;
     bool failed, closed;
 
     public Storage(string directory)
@@ -49,7 +53,8 @@ public sealed class Storage : IDisposable
             lock (gate)
                 return failed ? "파일 저장에 실패해서 계속 다시 시도하고 있어요. 이 안내가 사라지기 전에 프로그램을 끄면 바뀐 명단과 기록이 사라져요."
                     : untouched.Count > 0 ? $"{string.Join(", ", untouched)} 파일을 읽지 못했어요. 원본을 지키려고 이번에는 저장하지 않아요. 잠시 뒤에 프로그램을 껐다가 다시 켜 주세요."
-                    : broken;
+                    : broken.Count > 0 ? $"{string.Join(", ", broken)} 내용이 깨져서 읽지 못했어요. 원본은 이름 뒤에 .broken을 붙여 보관했어요."
+                    : null;
         }
     }
     public IReadOnlyList<HistoryEntry> History { get { lock (gate) return [.. history]; } }
@@ -81,7 +86,9 @@ public sealed class Storage : IDisposable
 
     public Settings Load()
     {
-        var saved = (Read<List<HistoryEntry>>(HistoryFile) ?? []).Where(h => h is { Config: not null, Rows: not null } && h.AtUtc > DateTime.UtcNow.AddDays(-KeepDays)).ToList();
+        // 직접 고치다 빠진 곳이 있는 판은 건너뛴다. 통계를 만들 수 없다.
+        var saved = (Read<List<HistoryEntry>>(HistoryFile) ?? [])
+            .Where(h => h is { Config: not null, Rows: not null } && h.Rows.All(r => r?.Name != null) && h.AtUtc > DateTime.UtcNow.AddDays(-KeepDays)).ToList();
         lock (gate) history = saved;
         return Read<Settings>(SettingsFile) is { Config: not null, Roster: not null } s ? s.Version < Settings.Current ? s with { Config = new() } : s : new(Settings.Current, new(), []);
     }
@@ -104,6 +111,7 @@ public sealed class Storage : IDisposable
         {
             history = [];
             untouched.Remove(HistoryFile);   // 모두 지우라고 했으므로 지킬 원본이 없다
+            ours.Add(HistoryFile);
             Queue(HistoryFile, history.ToList());
         }
     }
@@ -130,7 +138,11 @@ public sealed class Storage : IDisposable
         }
         try
         {
-            return JsonSerializer.Deserialize<T>(data, Json.Options);
+            // 메모장 등으로 고쳐 저장하면 맨 앞에 붙는 표시(BOM)는 빼고 읽는다.
+            var bom = Encoding.UTF8.Preamble;
+            var value = JsonSerializer.Deserialize<T>(data.AsSpan(data.AsSpan().StartsWith(bom) ? bom.Length : 0), Json.Options);
+            lock (gate) ours.Add(name);
+            return value;
         }
         catch (JsonException)
         {
@@ -138,7 +150,7 @@ public sealed class Storage : IDisposable
             try
             {
                 File.Copy(path, path + ".broken", true);
-                broken = $"{name} 내용이 깨져서 읽지 못했어요. 원본은 {name}.broken 으로 보관했어요.";
+                lock (gate) { broken.Add(name); ours.Add(name); }
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException)
             {
@@ -161,9 +173,11 @@ public sealed class Storage : IDisposable
     /// <summary>밀린 내용을 파일에 쓴다. 남은 것이 없으면 true.</summary>
     bool WritePending()
     {
-        bool left, changed;
+        bool left;
+        string? before, after;
         lock (disk)
         {
+            before = Warning;
             KeyValuePair<string, object>[] work;
             lock (gate) work = [.. pending];
             var ok = true;
@@ -175,13 +189,13 @@ public sealed class Storage : IDisposable
             }
             lock (gate)
             {
-                changed = failed == ok;
                 failed = !ok;
                 left = pending.Count > 0;
                 if (left && !closed) writer.Change(ok ? 0 : RetryMs, Timeout.Infinite);
             }
+            after = Warning;
         }
-        if (changed) Changed();
+        if (after != before) Changed();
         return !left;
     }
 
@@ -191,13 +205,22 @@ public sealed class Storage : IDisposable
         {
             Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, name);
+            bool mine;
+            lock (gate) mine = ours.Contains(name);
+            if (!mine && File.Exists(path))
+            {
+                // 켤 때는 없던 파일이 나타났다(늦게 연결된 드라이브 등). 읽은 적 없는 내용이므로 덮어쓰지 않는다.
+                lock (gate) untouched.Add(name);
+                return true;
+            }
             // 쓰다가 PC가 꺼져도 옛 파일이나 새 파일 중 하나는 온전히 남게 한다.
             using (var file = File.Create(path + ".tmp"))
             {
                 JsonSerializer.Serialize(file, value, value.GetType(), Json.Options);
                 file.Flush(true);
             }
-            File.Move(path + ".tmp", path, true);
+            File.Move(path + ".tmp", path, mine);
+            lock (gate) ours.Add(name);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
