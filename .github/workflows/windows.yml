@@ -40,11 +40,14 @@ jobs:
       - name: 경기 중에 창을 닫아도 기록이 남는지 확인
         shell: pwsh
         run: |
+          $others = (Get-Process | Where-Object MainWindowHandle -ne 0).Id
           $server = Start-Process smoke/DisasterCoffee.exe '--no-browser --port 8081 --data smoke/close' -RedirectStandardOutput smoke/close.txt -PassThru
           for ($i = 0; $i -lt 30 -and -not $url; $i++) { Start-Sleep 1; $url = (Select-String 'http\S+host#\w+' smoke/close.txt).Matches.Value }
           Start-Process dotnet "run -c Release --no-build --project tools/Runner -- load $url 5 60 1" -NoNewWindow -RedirectStandardOutput smoke/load.txt -RedirectStandardError smoke/load-error.txt
           Start-Sleep 15
-          if (-not $server.CloseMainWindow() -or -not $server.WaitForExit(10000)) { throw '창을 닫지 못했어요.' }
+          # 콘솔 창은 게임이 아니라 conhost나 Windows Terminal이 띄우므로, 새로 생긴 창을 찾아 닫는다.
+          Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -notin $others } | ForEach-Object { "닫는 창: $($_.ProcessName)"; $null = $_.CloseMainWindow() }
+          if (-not $server.WaitForExit(10000)) { throw '창을 닫아도 꺼지지 않았어요.' }
           $status = (Get-Content smoke/close/history.json -Raw | ConvertFrom-Json).status
           if ($status -ne '서버 종료로 무효') { throw "기록: $status" }
       - uses: actions/upload-artifact@v4
