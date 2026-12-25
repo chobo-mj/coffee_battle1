@@ -102,7 +102,8 @@ static class Load
             }
             catch (WebSocketException) { }
         }).ToArray();
-        await Task.Delay(2000);
+        // 참가자가 모두 들어올 때까지 방장도 계속 읽는다. 서버는 2초 동안 못 받는 연결을 끊는다.
+        await Until("host", m => m.GetProperty("slots").EnumerateArray().Count(s => s.GetProperty("ready").GetBoolean()) >= players);
         var before = Interlocked.Read(ref bytes);
         var clock = Stopwatch.StartNew();
         var late = 0.0;
