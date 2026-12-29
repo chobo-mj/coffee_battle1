@@ -1,9 +1,9 @@
 # Disaster Coffee — 구축 계획 v0.1
 
-상태: v1.7.5 구현 완료, 실제 Windows PC 한 대에서 점검 완료, 사내망 실측 전(아래 진행 기록 참고). 대상: Windows 11 23H2·24H2, 사내 폐쇄망. 기존 투표 서비스의 8080 운영 경험을 활용하되 일반 HTTP 연결 성공을 WebSocket 성공으로 간주하지 않는다.
+상태: v2.0.0 구현 및 Windows PC 한 대에서 검증. 사내망 실측 전(아래 진행 기록 참고). 대상: Windows 11 23H2·24H2, 사내 폐쇄망. 기존 투표 서비스의 8080 운영 경험을 활용하되 일반 HTTP 연결 성공을 WebSocket 성공으로 간주하지 않는다.
 
 ## 목적 및 범위
-점심 커피 내기용 2D 탑다운 실시간 환경 서바이벌. 참가자 2~50명, 직접 조작·AI 혼합·전원 AI. 한 판 30/45/60초 이하, 환경 피해 누적 최대 K명이 커피 담당. 중도 탈락 없이 부활. 플레이어끼리 부딪힐 수 있지만 공격하거나 특정 참가자를 재난 대상으로 지정할 수 없다.
+점심 커피 내기용 2D 탑다운 실시간 환경 서바이벌. 참가자 2~50명, 직접 조작·AI 혼합·전원 AI. 한 판 30/45/60초 이하, 단판 또는 세 판 합산 점수가 낮은 K명이 커피 담당. 중도 탈락 없이 부활. 플레이어끼리 부딪힐 수 있지만 공격하거나 특정 참가자를 재난 대상으로 지정할 수 없다.
 1차 제품은 단일 방/단일 경기, 5개 재난, 로컬 참가자/기록, 브라우저 접속 및 방장 프로그램. 다중 방, 외부 매칭, 영구 랭크, 채팅, 다른 게임 모드, 모바일 터치, 클라우드는 제외. 로컬 전적 화면은 도입하되 승률 자동 보정은 검증 전 비활성화.
 
 ## 문서 맵
@@ -152,3 +152,19 @@
 - 바뀐 파일: 서버(Program, Room, Storage, WebServer, 새 파일 Pause), 코어(TieBreak), 화면(host, player, view, race, shape, sound, 새 파일 late, style.css), 시험, Windows CI, 문서.
 
 알려진 한계: 이름은 본인 확인 수단이 아니다(내보내기로 처리). EXE는 서명되지 않았다. 소리는 기본 켜짐이고 사람마다 끌 수 있다.
+
+## v2.0.0 단판승부와 세판승부 (2026-12-29)
+
+사용자 요청에 따라 v1.7.5의 점수 규칙과 결과 흐름을 변경했다. 시작 커밋은 c27ab5c이며 작업 브랜치는 `codex/v2.0.0`이다. 기존 M1~5 구현을 사용하며 M0·M6의 사내 검증은 남아 있다.
+
+- [x] 게임 설정에서 1·3판 선택. 세 판 사이 대기실에서 다음 게임 선택, 첫 명단과 K 유지. 라운드 점수와 합계는 0.01점 단위. 경마 100~70점, 재난은 마지막 10초·쓰러짐에도 피격당 3점 감점, 도형은 기존 점수. 최종 경계 동점만 7초 맞추기.
+- [x] 단판·세 판 공통으로 20초 감상 및 상세 선택. 접속 참가자 전원이 넘기거나 1회 20초 연장. 최종 꼴찌의 조르기와 다른 접속 참가자의 20초 과반 투표, 가결 시 첫 설정에서 새 시드로 재경기 한 번. 최초 결과의 커피는 제외하고 점수와 요청 횟수는 보존.
+- [x] 무릎꿇기 및 이름별 게임 점수 통계. OpenAI Sound로 만든 감상·투표 연주곡과 효과음 각 2개를 로컬 OGG로 내장. FFmpeg 7.1은 변환에만 사용. 실행 의존성 추가 없음.
+- [x] Windows 11 빌드 26300, Core Ultra 9 185H, RAM 64GB, SDK 10.0.405, Node 24, Chrome·Edge 159. 로컬 루프백, 가상 명단. 테스트용 Node 스크립트와 임시 파일은 배포에서 제외.
+- `dotnet restore DisasterCoffee.slnx --locked-mode -p:NuGetAudit=false -m:1`, `dotnet build -c Release --no-restore -m:1 -p:UseSharedCompilation=false` 성공. 첫 회귀 실행은 통과 83, 실패 1(중복 시작 안내 문구), 건너뜀 0. 문구 복구 후 기존 실행이 DLL을 잠가 빌드 한 번 실패하여 출력 폴더를 분리했다.
+- `dotnet test tests/DisasterCoffee.Tests -c Release --no-restore -m:1 -p:UseSharedCompilation=false -p:BaseOutputPath=C:/GIT_VSCODE/coffee_battle1/artifacts/check/ --logger "console;verbosity=normal"` 통과 88, 실패·건너뜀 0, 5분 8초. 감상 상태 전송과 화면 정리, 통계 단위 시험 추가 후 `dotnet test tests/DisasterCoffee.Tests -c Release --no-restore -m:1 -p:UseSharedCompilation=false --filter "FullyQualifiedName~Personal_scores|FullyQualifiedName~Gallery_majority|FullyQualifiedName~Three_rounds|FullyQualifiedName~Series_uses"` 통과 5, 실패·건너뜀 0(기존 4개와 신규 1개).
+- `dotnet publish src/DisasterCoffee.Server -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:NuGetAudit=false -m:1 -p:UseSharedCompilation=false -o artifacts/win-x64` 성공. `node artifacts/load.cjs`에서 EXE와 `Runner load <방장 주소> 50 30 1` 실행. 55/55 결과 수신, 28.16초, 6.9Mbps, 최대 454B, 간격 P50/P95/P99/최대 33.8/35.0/35.7/44.1ms.
+- `node artifacts/browser.cjs`로 Chrome에서 3판과 재경기 3판 확인. 새로고침 시 HTTP 304를 실패로 센 검사 수정 후 `node artifacts/browser.cjs artifacts/win-x64/DisasterCoffee.exe msedge`에서 정상 완료. 1366×768과 910×480, 방장과 참가자 둘, 도형 선택·연장·재접속·전원 넘기기·과반 허락·재경기 후 조르기 숨김·무릎꿇기 1회·커피 1회·상세 점수 확인.
+- `node artifacts/mixed.cjs artifacts/win-x64/DisasterCoffee.exe chrome`에서 도형 → 재난 → 경마 3종 완주. 1라운드 상세 확인 후 19.8초 만에 대기실로 자동 전환, 2·3라운드는 전원 넘기기. 합계 293.28점(99.28+94+100)과 167점(0+97+70), 재경기 거절 후 기존 결과 유지, 세 게임 모두 통계 조회 성공. 전체 JS에 `node --check` 및 `git diff --check` 통과.
+- 변경 파일은 Directory.Build.props, Core(MatchConfig·Standings·World·Scoreboard), Server(Room·Room.Series·Stats·Storage·WebServer), wwwroot(host·index·style·player·race·result·shape·sound·view·음원 4개), CoreTests·ServerTests, Runner/Load, 게임·전송·화면·구조·시험 명세, README, 실행방법, 자산 출처, PLAN이다.
+- 미검증 항목은 사내 PC 간 네트워크, 정책 승인, Windows 11 23H2·24H2와 SDK 없는 새 PC, 사람과 AI의 균형이다. 실행 파일은 서명되지 않았다. 진행 중인 승부는 서버를 종료하면 이어지지 않는다. 과거에 저장되지 않은 게임 점수는 통계에서 제외한다.

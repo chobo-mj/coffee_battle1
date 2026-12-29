@@ -44,7 +44,7 @@ static class Load
         }
         await Host(new { type = "hello", v = 1, hostKey = uri.Fragment.TrimStart('#') });
         await Host(new { type = "add", names = string.Join("\n", Enumerable.Range(1, players).Select(i => $"Load{i:00}")) });
-        await Host(new { type = "config", config = new { durationSeconds = seconds, penaltyCount = 1, difficulty = "Hard", collision = "Normal", ai = "Normal", luck = 60 } });
+        await Host(new { type = "config", config = new { game = "Disaster", rounds = 1, durationSeconds = seconds, penaltyCount = 1, difficulty = "Hard", collision = "Normal", ai = "Normal", luck = 60 } });
         var state = await Until("host", m => m.GetProperty("slots").GetArrayLength() >= players && m.GetProperty("config").GetProperty("durationSeconds").GetInt32() == seconds);
         var codes = state.GetProperty("slots").EnumerateArray().Take(players).Select(s => s.GetProperty("code").GetString()!).ToList();
         for (var i = 0; i < 5; i++) codes.Add(state.GetProperty("spectatorCode").GetString()!);
@@ -113,6 +113,12 @@ static class Load
             await Host(new { type = "start" });
             await Until("result", m => !m.TryGetProperty("voidReason", out _));
             late = Math.Max(late, t.Elapsed.TotalSeconds);
+            if (r + 1 < rounds)
+            {
+                await Until("review", m => m.GetProperty("summary").GetBoolean());
+                await Host(new { type = "lobby" });
+                await Until("lobby", m => m.GetProperty("phase").GetString() == "Lobby");
+            }
         }
         await Task.Delay(300);
         var sent = Interlocked.Read(ref bytes) - before;

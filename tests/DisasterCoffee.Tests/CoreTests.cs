@@ -40,6 +40,32 @@ public class CoreTests
     public void Bad_config_is_rejected(int n, int k, int d, int luck) =>
         Assert.NotNull(new MatchConfig { PenaltyCount = k, DurationSeconds = d, Luck = luck }.Validate(n));
 
+    [Fact]
+    public void Series_uses_fixed_point_scores_and_total_ties()
+    {
+        Assert.NotNull(new MatchConfig { Rounds = 2 }.Validate(2));
+        for (var n = 2; n <= 50; n++)
+        {
+            Assert.Equal(10000, Scoreboard.Points(GameKind.Race, 1, n));
+            Assert.Equal(7000, Scoreboard.Points(GameKind.Race, n, n));
+            for (var i = 1; i < n; i++)
+                Assert.InRange(Math.Abs(Scoreboard.Points(GameKind.Race, i, n) - (10000 - 3000.0 * (i - 1) / (n - 1))), 0, .501);
+        }
+        var disaster = new Scoreboard(GameKind.Disaster, new Sample(10, 0), null);
+        var race = new Scoreboard(GameKind.Race, new Sample(1, 2), disaster);
+        var final = new Scoreboard(GameKind.Shape, new Sample(321, 322), race);
+        Assert.Equal(7000, disaster.Get("a").Score);
+        Assert.Equal(2, Standings.Tie(race, 1).Ids.Count);
+        Assert.Equal(26679, final.Get("a").Total);
+        Assert.Empty(Standings.Tie(final, 1).Ids);
+        Assert.Equal("b", Standings.Order(final, 1, new(new byte[32], "tie"), null)[0].Id);
+    }
+
+    sealed class Sample(int a, int b) : IStanding
+    {
+        public IReadOnlyList<(string Id, int Damage)> Standing => [("a", a), ("b", b)];
+    }
+
     [Fact] // RULE-02
     public void Simultaneous_hazards_count_once_and_invulnerability_lasts_45_ticks()
     {
@@ -54,20 +80,20 @@ public class CoreTests
     }
 
     [Fact] // RULE-02
-    public void Knockout_costs_one_extra_and_respawns_with_full_hp()
+    public void Knockout_counts_once_and_respawns_with_full_hp()
     {
         var s = Rules.CountdownTicks + 10;
         var w = Empty(2, null, Everywhere(s, s + 91));
         while (w.Tick <= s + 90) w.Step();
         var a = w.Actors[0];
-        Assert.Equal((0, 4, false), (a.Hp, a.Damage, a.Alive));
+        Assert.Equal((0, 3, false), (a.Hp, a.Damage, a.Alive));
         while (w.Tick <= s + 90 + Rules.RespawnTicks) w.Step();
-        Assert.Equal((3, 4, true), (a.Hp, a.Damage, a.Alive));
+        Assert.Equal((3, 3, true), (a.Hp, a.Damage, a.Alive));
         Assert.True(a.InvulnerableUntil > w.Tick);
     }
 
     [Fact]
-    public void Last_ten_seconds_deal_double_damage()
+    public void Last_ten_seconds_count_each_hit_once()
     {
         var c = new MatchConfig { DurationSeconds = 30 };
         var s = 28 * 30 - Rules.FinaleTicks;
@@ -75,7 +101,7 @@ public class CoreTests
         while (w.Tick < s) w.Step();
         Assert.Equal(1, w.Actors[0].Damage);
         w.Step();
-        Assert.Equal(3, w.Actors[0].Damage);
+        Assert.Equal(2, w.Actors[0].Damage);
     }
 
     [Fact] // RULE-03

@@ -295,18 +295,15 @@ public sealed class World : IRound
             foreach (var h in visible)
             {
                 if (!h.Hits(a.X, a.Y, Tick)) continue;
-                var amount = Finale ? 2 : 1;
                 a.Hp--;
                 if (a.Hp == 0)
                 {
-                    // 쓰러져 있는 동안은 안전하므로 벌점을 더해 '일부러 쓰러지기'가 이득이 되지 않게 한다.
-                    amount++;
                     a.RespawnAt = Tick + Rules.RespawnTicks;
                     a.DashUntil = 0;
                     a.Stuck = 0;
                 }
-                a.Damage += amount;
-                a.Causes[h.Kind] = a.Causes.GetValueOrDefault(h.Kind) + amount;
+                a.Damage++;
+                a.Causes[h.Kind] = a.Causes.GetValueOrDefault(h.Kind) + 1;
                 a.InvulnerableUntil = Tick + Rules.HitInvulnerable;
                 break;
             }

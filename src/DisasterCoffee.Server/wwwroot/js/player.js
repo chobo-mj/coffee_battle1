@@ -37,7 +37,7 @@ const net = new Net({
   refused(code, text) {
     sessionStorage.removeItem("token");
     banner(null);
-    view.stop(); inMatch = false; closeTie();
+    view.stop(); inMatch = false; closeResult();
     picker.close();
     show("join");
     $("joinError").textContent = text;
@@ -78,16 +78,14 @@ const net = new Net({
   },
   stopped(m) { tie?.stopped(m); },
   result(m) {
-    const drama = inMatch;
     inMatch = false;
-    if (m.voidReason) { closeTie(); view.stop(); show("lobby"); banner(`${m.voidReason}: 당첨자 없음`, 5000); return; }
+    view.stop();
+    closeResult();
+    if (m.voidReason) { show("lobby"); banner(`${m.voidReason} · 당첨자 없음`, 5000); return; }
     show("game");
-    const back = document.createElement("button");
-    back.textContent = "대기실로";
-    back.onclick = () => { closeResult(); show("lobby"); };
-    // 마지막 순간을 보여준 뒤 연출을 시작한다.
-    setTimeout(() => { if (inMatch) return; view.stop(); closeTie(); resultBox = showResult($("game"), m, { myId: me, drama, calm: view.calm, buttons: [back] }); }, drama ? 700 : 0);
+    resultBox = showResult($("game"), m, { myId: me, host: false, net, calm: view.calm });
   },
+  review(m) { resultBox?.update(m); },
 });
 
 function soundButton() {
@@ -123,6 +121,8 @@ function renderLobby() {
     const li = document.createElement("li"), state = document.createElement("small");
     li.className = (s.id === me ? "mine " : "") + (s.ready ? "ready" : "");
     state.textContent = !s.connected || s.auto ? "자동 플레이" : s.ready ? "준비 완료" : "직접 플레이";
+    const total = lobby.series?.scores?.find(x => x.id === s.id)?.total;
+    if (total != null) state.textContent += " · 합계 " + (total / 100).toFixed(2) + "점";
     li.append(face(s.look), document.createTextNode(s.name), state);
     return li;
   }));
@@ -144,10 +144,11 @@ function renderLobby() {
   $("howRace").hidden = c.game !== "Race";
   $("howShape").hidden = !drawing || c.shape === "Angle";
   $("howAngle").hidden = !drawing || c.shape !== "Angle";
-  $("rules").replaceChildren(...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
-    : c.game === "Race" ? [["게임", "경마"], ["커피 담당", `꼴찌부터 ${c.penaltyCount}명`], ["경기 시간", "1분쯤"], ["AI 실력", LABEL.ai[c.ai]]]
+  const format = (lobby.series?.rematch ? "재경기 · " : "") + (c.rounds === 3 ? "세판승부 " + (lobby.series?.round ?? 1) + "/3" : "단판승부");
+  $("rules").replaceChildren(...[["승부 방식", format], ...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
+    : c.game === "Race" ? [["게임", "경마"], ["커피 담당", `하위 ${c.penaltyCount}명`], ["경기 시간", "1분쯤"], ["AI 실력", LABEL.ai[c.ai]]]
     : [["게임", "재난 커피"], ["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
-    ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]]).map(([k, v]) => {
+    ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]])].map(([k, v]) => {
     const li = document.createElement("li"), b = document.createElement("b");
     b.textContent = v; li.append(k, b);
     return li;

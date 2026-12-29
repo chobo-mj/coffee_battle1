@@ -27,7 +27,7 @@ flowchart LR
 의존 방향은 Server→Core 하나뿐이고 Core는 HTTP/IO를 모른다. 경기 상태는 Room의 잠금 안에서만 바뀐다.
 
 ## 파이프라인과 시간
-룸 상태 Idle→Lobby→Countdown→Playing→Result→Lobby. 취소는 Aborted(당첨 없음). Starting은 내부 전이만 허용하고 중복 클릭은 무시. 실제 시작 시 monotonic clock T0, roster/config 확정, 난수 commit. 30Hz tick에서 (1) 세션/입력 큐 소모 (2) 재난 예고/활성 및 외력 샘플 (3) AI 공개 관측·입력 결정 (4) 이동/충돌/길막 (5) 환경 피해/부활 (6) 점수 (7) 불변 snapshot 작성. 송신도 30Hz이며 연결마다 최신 snapshot만 유지해 시뮬레이션이 기다리지 않는다.
+서버의 단계는 Lobby→Playing→Result→Lobby다. Playing에는 카운트다운과 동점 판정이 포함된다. Room.Series는 명단을 잠그고 첫 설정과 각 라운드의 Scoreboard를 보관한다. Scoreboard는 게임별 값을 0.01점 단위로 환산하고 슬롯별로 더한다. 마지막 라운드에서만 누적 점수로 동점 판정과 담당 결정을 한다. Result에는 감상·최종 발표·재경기 투표가 포함된다. 단조 시계와 같은 잠금으로 전환하며 가결되면 합계를 비우고 재경기 첫 판으로 간다. 진행 중인 승부는 메모리에서만 유지하고 완료한 각 라운드와 조르기 여부는 history.json에 남긴다. 취소는 Aborted(당첨 없음). Starting은 내부 전이만 허용하고 중복 클릭은 무시. 실제 시작 시 monotonic clock T0, roster/config 확정, 난수 commit. 30Hz tick에서 (1) 세션/입력 큐 소모 (2) 재난 예고/활성 및 외력 샘플 (3) AI 공개 관측·입력 결정 (4) 이동/충돌/길막 (5) 환경 피해/부활 (6) 점수 (7) 불변 snapshot 작성. 송신도 30Hz이며 연결마다 최신 snapshot만 유지해 시뮬레이션이 기다리지 않는다.
 입력은 tick 경계에서 적용, 최대 3개 catch-up tick, 지연 시 stale 입력 폐기. 심각한 stall로 시뮬레이션 공정성 훼손 시 Aborted; 단조 deadline을 넘겨 추가 피해를 계산하지 않는다. 루프는 4ms마다 깨어나며, Windows의 Thread.Sleep은 그 두세 배를 쉬므로 고해상도 타이머를 쓴다. 루프가 0.1초 넘게 돌지 못했으면 서버가 멈췄던 것으로 본다: 멈춘 시간은 참가자가 조용했거나 늦은 시간으로 세지 않고, 깨어난 뒤 0.5초 동안 밀린 입력을 받아 준다. 승부가 나기 전에 2초 넘게 멈추면 어느 게임이든(7초 맞추기 포함) 무효다. 결과는 60초 이하로 확정되는 정상 실행이 목표이며 프로세스 정지/OS 정지는 보장 불가. 복구 시 무효 처리.
 
 ## 모델

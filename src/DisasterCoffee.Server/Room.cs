@@ -36,7 +36,7 @@ public sealed class Slot
 }
 
 /// <summary>방 하나의 모든 상태. 네트워크 스레드와 게임 루프는 gate를 잡고만 접근한다.</summary>
-public sealed class Room(Storage storage)
+public sealed partial class Room(Storage storage)
 {
     public const int MaxSpectators = 5;
     const string CodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -104,6 +104,7 @@ public sealed class Room(Storage storage)
         public int Announced;
         /// <summary>경기가 끝난 순간 AI가 맡고 있던 자리. 통계에서 본인 실력으로 치지 않는다.</summary>
         public bool[] Auto = [];
+        public Scoreboard? Board;
         public TieBreak? Tie;
         public long TieAt;
         /// <summary>7초 타이머의 현재 값. 시작 전에는 음수다.</summary>
@@ -201,7 +202,7 @@ public sealed class Room(Storage storage)
                 slot = slots.Find(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase));
                 if (slot?.Client != null) return "NAME_TAKEN";
                 // 경기 중에는 이름만으로 남의 캐릭터를 가져갈 수 없다. 본인은 토큰이나 개인 링크로 돌아온다.
-                if (Phase == Phase.Playing) return "ROOM_LOCKED";
+                if (series != null) return "ROOM_LOCKED";
                 if (slot == null)
                 {
                     if (slots.Count >= 50) return "ROOM_FULL";
@@ -259,6 +260,8 @@ public sealed class Room(Storage storage)
         lock (gate)
         {
             if (id != null && client.Slot?.Id == id) return null;
+            if (series != null && (client.Slot != null || id == null || !series.Hosts.Contains(id)))
+                return "승부 중에는 방장 자리를 바꿀 수 없어요.";
             var slot = id == null ? null : slots.Find(s => s.Id == id && s.Enabled);
             if (id != null && slot == null) return "명단에 없는 참가자예요.";
             if (slot?.Client != null) return "이미 다른 사람이 접속한 이름이에요.";
@@ -271,7 +274,7 @@ public sealed class Room(Storage storage)
                 slot.Ready = true;
                 slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
                 client.Slot = slot;
-                if (match != null)
+                if (match != null || review != null)
                 {
                     // 새로고침한 방장 화면은 구경하는 사람으로 경기를 받았으므로, 이제 뛰는 사람으로 다시 보낸다.
                     client.Send(HostState(client));
@@ -407,7 +410,7 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (Phase == Phase.Playing) return "경기 중에는 명단을 바꿀 수 없어요.";
+            if (series != null) return "승부 중에는 명단을 바꿀 수 없어요.";
             var errors = new List<string>();
             foreach (var line in text.Split(['\n', ',', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -428,7 +431,7 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (Phase == Phase.Playing) return "경기 중에는 명단을 바꿀 수 없어요.";
+            if (series != null) return "승부 중에는 명단을 바꿀 수 없어요.";
             if (slots.Find(s => s.Id == id) is not { } slot) return "없는 참가자예요.";
             if (name != null)
             {
@@ -467,12 +470,14 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (Phase == Phase.Playing) return "경기 중에는 설정을 바꿀 수 없어요.";
+            if (Phase != Phase.Lobby) return "경기 중에는 설정을 바꿀 수 없어요.";
             var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
             foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
             var next = merged.Deserialize<MatchConfig>(Json.Options)!;
             if (next.Shape == Shape.Angle) next = next with { MoveCanvas = false };   // 각도기 종이는 움직이지 않는다
             if (next.Validate(50) is { } error) return error;
+            if (series != null && (config.Rounds != next.Rounds || config.PenaltyCount != next.PenaltyCount))
+                return "승부 중에는 판수와 담당 인원을 바꿀 수 없어요.";
             if (next == config) return null;
             config = next;
             RosterChanged();
@@ -484,9 +489,10 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (Phase == Phase.Playing) return "이미 경기 중이에요.";
+            if (Phase != Phase.Lobby) return Phase == Phase.Playing ? "이미 경기 중이에요." : "대기실에서 시작해 주세요.";
             var playing = slots.Where(s => s.Enabled).ToArray();
             if (config.Validate(playing.Length) is { } error) return error;
+            series ??= new(config, false, [.. playing.Where(s => s.Client?.Role == Role.Host).Select(s => s.Id)]);
             var ids = playing.Select(s => s.Id).ToArray();
             var seed = NewSeed();
             var roundId = Guid.NewGuid().ToString("N");
@@ -526,17 +532,20 @@ public sealed class Room(Storage storage)
     {
         lock (gate)
         {
-            if (Phase != Phase.Result) return;
-            Phase = Phase.Lobby;
-            lastResult = null;
-            Changed();
+            if (review is not { Summary: true, Voting: false }) return;
+            series = null;
+            ToLobby();
         }
     }
 
     public void ClearHistory()
     {
-        storage.ClearHistory();
-        lock (gate) Changed();
+        lock (gate)
+        {
+            if (series != null) return;
+            storage.ClearHistory();
+            Changed();
+        }
     }
 
     // ───────── 게임 루프 ─────────
@@ -590,6 +599,7 @@ public sealed class Room(Storage storage)
                 long Later(long seen) => Math.Max(seen, Math.Min(now, seen + now - before));
                 foreach (var s in slots) (s.LastSeen, s.LastMoved) = (Later(s.LastSeen), Later(s.LastMoved));
             }
+            if (review is { } r) AdvanceReview(r, now);
             if (changed && Ms(publishedAt, now) >= PublishMs) Publish();
             if (match is not { } m) return;
             // 경기 전부터 멈춰 있던 시간은 빼고 본다.
@@ -641,7 +651,8 @@ public sealed class Room(Storage storage)
     {
         // 7초 맞추기 동안에는 동점자만 신호를 보내므로 그 전에 적어 둔다.
         m.Auto = [.. m.Slots.Select((s, i) => Away(s, tickedAt) || m.World?.Actors[i].Controller == Controller.Ai)];
-        var tied = Standings.Tie(m.Game, m.Config.PenaltyCount).Ids;
+        m.Board = new(m.Config.Game, m.Game, series!.Completed.LastOrDefault().Scores);
+        var tied = series.Completed.Count + 1 == m.Config.Rounds ? Standings.Tie(m.Board, m.Config.PenaltyCount).Ids : [];
         if (tied.Count == 0)
         {
             Finish(null);
@@ -753,11 +764,26 @@ public sealed class Room(Storage storage)
         match = null;
         var names = m.Slots.ToDictionary(s => s.Id, s => s.Name);
         var seed = Convert.ToHexStringLower(m.Seed);
-        var ranking = voidReason == null ? m.Game.Ranking(m.Tie) : [];
+        var active = series!;
+        var round = active.Completed.Count + 1;
+        var final = round == m.Config.Rounds;
+        IReadOnlyList<RankEntry> ranking = [];
+        if (voidReason == null)
+        {
+            var board = m.Board!;
+            active.Completed.Add((m.Config.Game, board));
+            var details = m.Game.Ranking().ToDictionary(x => x.Id);
+            ranking = [.. Standings.Order(board, m.Config.PenaltyCount, new(m.Seed, "tie"), m.Tie)
+                .Select(x => details[x.Id] with { Penalty = final && x.Penalty, Tied = final && x.Tied })];
+            review = new(m.RoundId, ranking[0].Id, Stopwatch.GetTimestamp());
+        }
+        else if (active.Completed.Count == 0 && !active.Rematch) series = null;
+
         int? StopOf(RankEntry r) => r.Tied ? m.Tie?.StopOf(m.Tie.IndexOf(r.Id)) : null;
         int IndexOf(RankEntry r) => Array.FindIndex(m.Slots, s => s.Id == r.Id);
-        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r), m.Drawing?.ScoreOf(IndexOf(r)), m.Auto[IndexOf(r)])).ToList();
-        storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows));
+        var rows = ranking.Select(r => new HistoryRow(names[r.Id], r.Damage, r.Penalty, r.Tied, r.Handovers, StopOf(r),
+            m.Board!.Get(r.Id).Score, m.Auto[IndexOf(r)], m.Board.Get(r.Id).Total)).ToList();
+        storage.Add(new(m.RoundId, DateTime.UtcNow, voidReason ?? "완료", m.Config, m.Commit, seed, rows, round, active.Rematch));
         Phase = voidReason == null ? Phase.Result : Phase.Lobby;
         object result = new
         {
@@ -767,24 +793,28 @@ public sealed class Room(Storage storage)
             seed,
             commit = m.Commit,
             configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
-            game = m.Config.Game,
+            game = m.Config.Game, round, m.Config.Rounds, active.Rematch,
+            games = active.Completed.Select(x => x.Game).ToArray(),
             target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
                 r.Id, name = names[r.Id], m.Slots[IndexOf(r)].Look,
                 r.Damage, r.Penalty, r.Tied, r.Causes, r.Handovers, stopMs = StopOf(r),
                 ride = m.Race is { } race ? Vehicle.All[race.Racers[IndexOf(r)].Ride] is var v ? new { v.Key, v.Name } : null : null, timeMs = m.Race?.TimeOf(IndexOf(r)),
-                score = m.Drawing?.ScoreOf(IndexOf(r)), stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
-            }),
+                score = m.Board!.Get(r.Id).Score, total = m.Board.Get(r.Id).Total,
+                scores = active.Completed.Select(x => x.Scores.Get(r.Id).Score).ToArray(),
+                stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
+            }).ToArray(),
         };
         if (voidReason == null) lastResult = result;
         Broadcast(result);
+        if (review != null) Broadcast(ReviewState(review));
         Changed();
     }
 
     /// <summary>
     /// 이진 스냅샷: [1][tick u16][n u8] 뒤에 참가자당 9바이트
-    /// [x*10 u16][y*10 u16][상태 비트][hp][누적 피해][대시 대기 틱][부활 남은 틱].
+    /// [x*10 u16][y*10 u16][상태 비트][hp][피격 횟수][대시 대기 틱][부활 남은 틱].
     /// </summary>
     public static byte[] Snapshot(World w)
     {
@@ -889,7 +919,7 @@ public sealed class Room(Storage storage)
         target = TieBreak.TargetMs,
         limit = TieBreak.LimitMs,
         ignore = TieBreak.IgnoreMs,
-        penalty = Standings.Tie(m.Game, m.Config.PenaltyCount).Seats,
+        penalty = Standings.Tie(m.Board!, m.Config.PenaltyCount).Seats,
         players = tie.Ids.Select((id, i) => new { id, stopped = tie.StopOf(i) != null, ms = client.Slot?.Id == id ? tie.StopOf(i) : null }),
     };
 
@@ -903,13 +933,18 @@ public sealed class Room(Storage storage)
             if (m.World != null) client.Send(new { type = "hazards", list = m.World.Visible });
             if (m.Tie != null) client.Send(TieState(m, m.Tie, client));
         }
-        else if (lastResult != null) client.Send(lastResult);
+        else if (lastResult != null && review != null)
+        {
+            client.Send(lastResult);
+            client.Send(ReviewState(review));
+        }
     }
 
     object LobbyState() => new
     {
         type = "lobby",
         phase = Phase,
+        series = SeriesState(),
         config,
         slots = slots.Where(s => s.Enabled).Select(s => new { s.Id, s.Name, s.Look, connected = s.Client != null, s.Ready, s.Auto }),
     };
@@ -919,6 +954,7 @@ public sealed class Room(Storage storage)
         type = "host",
         me = host.Slot?.Id,
         phase = Phase,
+        series = SeriesState(),
         config,
         slots = slots.Select(s => new { s.Id, s.Name, s.Look, s.Code, s.Enabled, connected = s.Client != null, s.Ready, s.Auto, rtt = s.Client?.Rtt ?? -1 }),
         spectatorCode = SpectatorCode,
@@ -945,6 +981,7 @@ public sealed class Room(Storage storage)
         {
             (changed, publishedAt) = (false, Stopwatch.GetTimestamp());
             Broadcast(LobbyState());
+            if (review != null) Broadcast(ReviewState(review));
             foreach (var w in watchers)
                 if (w.Role == Role.Host) w.Send(HostState(w));
         }

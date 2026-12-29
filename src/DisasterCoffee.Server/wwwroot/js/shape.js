@@ -21,7 +21,7 @@ export function showShape(root, m, { myId, auto, net, calm, tools }) {
   list.append(...rows.values());
   if (iPlay) list.prepend(rows.get(myId));   // 사람이 많아도 나는 항상 보이게
   const twist = [hideLine && "선이 안 보여요", moveCanvas && "종이가 움직여요"].filter(Boolean).join(" · ");
-  side.append(el("h2", "", dial ? "각도를 맞추세요" : `${OBJECT[shape]} 그리세요`), ...(dial ? [el("div", "target", `${m.target}°`)] : []), el("p", "", `가장 ${dial ? "많이 어긋난" : "비뚤어진"} ${m.config.penaltyCount}명이 커피 담당!`), count, hint);
+  side.append(el("h2", "", dial ? "각도를 맞추세요" : `${OBJECT[shape]} 그리세요`), ...(dial ? [el("div", "target", `${m.target}°`)] : []), el("p", "", m.config.rounds === 3 ? `세 판 합계 하위 ${m.config.penaltyCount}명이 커피 담당!` : `가장 ${dial ? "많이 어긋난" : "비뚤어진"} ${m.config.penaltyCount}명이 커피 담당!`), count, hint);
   if (twist) side.append(el("p", "twist", twist));
   right.append(el("h4", "", "그리는 중"), list, ...tools);
   mine.hidden = true;

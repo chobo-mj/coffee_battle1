@@ -2,8 +2,8 @@
 // 자주 나는 소리는 여러 개 중 하나를 골라 매번 다르게 들린다.
 const VARIANTS = { hit: 3, smack: 3, ko: 3 };
 const files = name => VARIANTS[name] ? Array.from({ length: VARIANTS[name] }, (_, i) => name + (i + 1)) : [name];
-const VOLUME = { boom: .55, zap: .4, laser: .35, crack: .4, flood: .5, gust: .35, hit: 1, smack: .35, ko: 1, near: .6, dash: .4, beep: .7, go: .7, alarm: .5, drum: .8, win: .9, neigh: .6, getitem: .6, boost: .6, slip: .7, ufo: .5, bell: .5 };
-const TUNES = ["lobby", "main", "final", "race"], MUSIC = .38;   // 경기 중에 받지 않게 배경음도 미리 받는다
+const VOLUME = { sparkle: .55, kneel: .7, boom: .55, zap: .4, laser: .35, crack: .4, flood: .5, gust: .35, hit: 1, smack: .35, ko: 1, near: .6, dash: .4, beep: .7, go: .7, alarm: .5, drum: .8, win: .9, neigh: .6, getitem: .6, boost: .6, slip: .7, ufo: .5, bell: .5 };
+const TUNES = ["lobby", "main", "final", "race", "gallery", "plead"], MUSIC = .38;   // 경기 중에 받지 않게 배경음도 미리 받는다
 const buffers = {}, lastAt = {};
 let ctx, music, roll, wanted = null;
 export let muted = localStorage.getItem("sound") === "off";

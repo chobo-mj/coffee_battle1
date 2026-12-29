@@ -10,11 +10,12 @@ import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const DEFAULTS = { durationSeconds: 60, penaltyCount: 1, difficulty: "Hard", collision: "Strong", ai: "Expert", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
+const DEFAULTS = { rounds: 1, durationSeconds: 60, penaltyCount: 1, difficulty: "Hard", collision: "Strong", ai: "Expert", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
 const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
 // 마지막 값은 그 설정을 쓰는 게임이나 도형. 없으면 모든 게임에 쓴다.
 const FIELDS = [
   ["game", "게임 종류", [["Disaster", "재난 커피"], ["Shape", "도형 그리기"], ["Race", "경마"]]],
+  ["rounds", "승부 방식", [[1, "단판승부"], [3, "세판승부"]]],
   ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
   ["angleMax", "각도 범위", [[360, "0~360도"], [720, "0~720도"]], "Angle"],
   ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
@@ -57,12 +58,12 @@ const net = new Net({
   host(m) {
     state = m;
     // 끊긴 사이에 무효가 된 판은 result가 오지 않으므로 여기서도 경기를 정리한다.
-    if (inMatch && m.phase === "Lobby") { inMatch = false; view.stop(); closeResult(); show("room"); }
+    if ((inMatch || resultBox) && m.phase === "Lobby") { inMatch = false; view.stop(); closeResult(); show("room"); }
     if (inMatch && view.info) view.setMe(m.me);
     render();
   },
   reply(m) { if (m.error) { banner(m.error, 4000); render(); } },   // 받아들여지지 않은 값을 화면에 남기지 않는다
-  start(m) { closeResult(); inMatch = true; actors = m.actors;
+  start(m) { $("stats").close(); picker.close(); closeResult(); inMatch = true; actors = m.actors;
     view.root.classList.toggle("noview", m.config.game !== "Disaster");
     if (m.config.game !== "Disaster") {
       const sound = el("button", "", soundLabel()), stop = el("button", "", "경기 중단");
@@ -87,15 +88,14 @@ const net = new Net({
   },
   stopped(m) { tie?.stopped(m); },
   result(m) {
-    const drama = inMatch;
     inMatch = false;
-    if (m.voidReason) { closeTie(); view.stop(); show("room"); banner(`${m.voidReason}: 당첨자 없음`, 5000); return; }
-    const again = el("button", "", "한 판 더"), back = el("button", "ghost", "대기실로");
-    again.onclick = () => net.send({ type: "start" });
-    back.onclick = () => { closeResult(); show("room"); net.send({ type: "lobby" }); };
+    view.stop();
+    closeResult();
+    if (m.voidReason) { show("room"); banner(`${m.voidReason} · 당첨자 없음`, 5000); return; }
     show("game");
-    setTimeout(() => { if (inMatch) return; view.stop(); closeTie(); resultBox = showResult($("game"), m, { myId: state.me, drama, calm: view.calm, buttons: [again, back] }); }, drama ? 700 : 0);
+    resultBox = showResult($("game"), m, { myId: state.me, host: true, net, calm: view.calm });
   },
+  review(m) { resultBox?.update(m); },
 });
 function closeResult() { resultBox?.remove(); resultBox = null; closeTie(); }
 function closeTie() { tie?.close(); shape?.close(); race?.close(); tie = shape = race = null; }
@@ -120,7 +120,7 @@ function buildSettings() {
     return () => {
       const c = state.config;
       f.hidden = game && game !== c.game && !(c.game === "Shape" && game === c.shape);
-      buttons.forEach(([v, b]) => { b.ariaPressed = String(c[key] === v); b.disabled = key === "moveCanvas" && c.shape === "Angle"; });
+      buttons.forEach(([v, b]) => { b.ariaPressed = String(c[key] === v); b.disabled = (key === "rounds" && !!state.series) || key === "moveCanvas" && c.shape === "Angle"; });
     };
   });
   const f = el("div", "field"), label = el("span"), range = el("input");
@@ -130,8 +130,8 @@ function buildSettings() {
   root.append(f);
   return players => {
     out.textContent = `${state.config.penaltyCount}명`;
-    less.disabled = state.config.penaltyCount <= 1;
-    more.disabled = state.config.penaltyCount >= players - 1;
+    less.disabled = !!state.series || state.config.penaltyCount <= 1;
+    more.disabled = !!state.series || state.config.penaltyCount >= players - 1;
     groups.forEach(g => g());
     f.hidden = state.config.game !== "Disaster";
     label.textContent = `재난 변동 폭(운 요소) ${state.config.luck}`;
@@ -153,6 +153,10 @@ function rosterRow(s) {
   link.onclick = () => copy(invite(s));
   again.onclick = () => net.send({ type: "edit", id: s.id, newCode: true });
   remove.onclick = () => net.send({ type: "edit", id: s.id, remove: true });
+  on.disabled = name.disabled = remove.disabled = !!state.series;
+  if (state.series) again.disabled = true;
+  const total = state.series?.scores?.find(x => x.id === s.id)?.total;
+  if (total != null) status.append(el("div", "", "합계 " + (total / 100).toFixed(2) + "점"));
   cell(on); cell(name); cell(status); cell(link, " ", again, " ", remove);
   return tr;
 }
@@ -170,10 +174,27 @@ function renderStats() {
     crown("커피를 가장 많이 산 사람", p => p.coffees, "번", "아직 아무도 안 샀어요"),
     ...games.map((name, i) => crown(`${name} 최강자`, p => p.skills[i]?.played >= MIN_PLAYED ? p.skills[i].score : 0, "점", `${MIN_PLAYED}판 이상 직접 하면 나와요`)));
   const head = $("statsTable").tHead.rows[0];
-  if (head.cells.length === 4) head.append(...games.map(name => el("th", "", name)));
+  if (head.cells.length === 4) head.append(el("th", "", "무릎꿇기"), ...games.map(name => el("th", "", name)));
+  if (!$("stats").open) $("personal").replaceChildren();
   $("statsTable").tBodies[0].replaceChildren(...all.map(p => {
     const tr = el("tr");
-    tr.append(el("td", "who", p.name), el("td", "", `${p.played}판`), el("td", "", `${p.wins}번`), el("td", "", `${p.coffees}번`));
+    const who = el("td", "who"), pick = el("button", "ghost", p.name);
+    pick.onclick = () => {
+      const panel = $("personal"), table = el("table"), row = table.createTHead().insertRow();
+      panel.dataset.player = p.name;
+      row.append(...["게임", "판수", "최고점", "최저점", "평균점수"].map(n => el("th", "", n)));
+      const body = table.createTBody();
+      games.forEach((name, i) => {
+        const range = p.scores[i], line = body.insertRow();
+        line.insertCell().textContent = name;
+        line.insertCell().textContent = range?.count ?? 0;
+        for (const key of ["high", "low", "average"]) line.insertCell().textContent = range ? (range[key] / 100).toFixed(2) : "—";
+      });
+      panel.replaceChildren(el("h3", "", p.name + " · 게임별 점수"), table, el("p", "hint", "자동 플레이 포함 · 점수가 저장된 라운드만 집계해요."));
+      panel.scrollIntoView({ block: "nearest" });
+    };
+    who.append(pick);
+    tr.append(who, el("td", "", `${p.played}판`), el("td", "", `${p.wins}번`), el("td", "", `${p.coffees}번`), el("td", "", `${p.kneels}번`));
     for (const s of p.skills) {
       const td = el("td", s ? "" : "hint", s ? `${s.score}점 ` : "-");
       if (s) td.append(el("span", "hint", `${s.played}판`));
@@ -208,13 +229,22 @@ function render() {
   const human = players.filter(s => s.connected && !s.auto).length, waiting = players.filter(s => s.connected && !s.auto && !s.ready).length;
   const why = players.length < 2 ? "참가자를 2명 이상 추가해 주세요." : state.config.penaltyCount >= players.length ? "커피 담당 수를 참가자보다 적게 정해 주세요." : null;
   $("start").disabled = !!why;
+  const series = state.series;
+  $("start").textContent = state.config.rounds === 3 ? (series?.round ?? 1) + "라운드 시작" : "게임 시작";
+  $("addForm").hidden = !!series;
+  for (const id of ["hostPlay", "clearHistory", "reset"]) $(id).disabled = !!series;
+  $("series").hidden = !series;
+  if (series) $("series").textContent = (series.rematch ? "재경기 · " : "") + series.round + " / " + state.config.rounds + "라운드 · 다음 게임을 고르세요. 명단과 담당 인원은 고정돼요.";
   $("summary").textContent = why ?? `직접 플레이 ${human}명, 자동 플레이 ${players.length - human}명으로 시작해요.${waiting ? ` (${waiting}명은 아직 준비 버튼을 안 눌렀어요)` : ""}`;
   $("openStats").disabled = !state.stats.length;
   renderStats();
   $("history").replaceChildren(...(state.history.length ? state.history.map(h => {
     const li = el("li"), when = new Date(h.atUtc).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     li.append(`${when} `);
-    if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${h.config.game === "Race" ? `${r.damage}등` : `${r.score == null ? r.damage : (r.score / 100).toFixed(2)}점`})`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
+    if (h.config.rounds === 3) li.append(h.round + "/3 · ");
+    if (h.replaced) li.append("재경기 성사");
+    else if (h.rows.length && !h.rows.some(r => r.penalty)) li.append("라운드 완료");
+    else if (h.rows.length) li.append(el("b", "", h.rows.filter(r => r.penalty).map(r => `${r.name}(${r.total != null ? (r.total / 100).toFixed(2) + "점" : h.config.game === "Race" ? `${r.damage}등` : `${r.score == null ? r.damage : (r.score / 100).toFixed(2)}점`})`).join(", ")), el("span", "hint", ` ${h.rows.length}명 중`));
     else li.append(el("span", "hint", h.status));
     return li;
   }) : [el("li", "hint", "아직 기록이 없어요.")]));

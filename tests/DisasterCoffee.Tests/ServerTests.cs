@@ -140,6 +140,98 @@ public sealed class ServerTests : IAsyncLifetime
         return (h, bots, ids);
     }
 
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public async Task Gallery_majority_and_rematch_are_server_owned(bool accept)
+    {
+        var (h, bots, ids) = await Drawing();
+        async Task<string> Complete()
+        {
+            await bots[0].Send(Circle(30));
+            await bots[1].Send(Circle(220));
+            await bots[2].Send(Circle(250));
+            var result = (await h.Wait("result"))!.Value;
+            Assert.Equal(ids[0], result.GetProperty("ranking")[0].GetProperty("id").GetString());
+            return result.GetProperty("roundId").GetString()!;
+        }
+        var roundId = await Complete();
+        Task Act(int i, string action) => bots[i].Send(new { type = "review", roundId, action });
+        await Act(1, "extend");
+        await Act(2, "extend");
+        var extended = (await h.Wait("review", m => m.GetProperty("extended").GetBoolean()))!.Value;
+        Assert.InRange(extended.GetProperty("remaining").GetInt32(), 35000, 40000);
+        Assert.NotNull(room.Start());
+        await Act(0, "skip");
+        await Act(1, "skip");
+        await h.Wait("review", m => m.GetProperty("skips").GetArrayLength() == 2);
+        await Act(2, "skip");
+        await h.Wait("review", m => m.GetProperty("summary").GetBoolean());
+        await Act(1, "plead");
+        await Act(0, "plead");
+        var vote = (await h.Wait("review", m => m.GetProperty("voting").GetBoolean()))!.Value;
+        Assert.Equal(2, vote.GetProperty("needed").GetInt32());
+        room.BackToLobby();
+        Assert.Equal(Phase.Result, room.Phase);
+        await Act(0, "yes");
+        await Act(1, "yes");
+        await Act(1, "yes");
+        await h.Wait("review", m => m.GetProperty("yes").GetInt32() == 1);
+        await Act(2, accept ? "yes" : "no");
+        if (accept)
+        {
+            var next = (await h.Wait("start"))!.Value;
+            Assert.NotEqual(roundId, next.GetProperty("roundId").GetString());
+            await Beat(next.GetProperty("startIn").GetInt32() + 200, bots);
+            roundId = await Complete();
+            for (var i = 0; i < 3; i++) await Act(i, "skip");
+            var summary = (await h.Wait("review", m => m.GetProperty("summary").GetBoolean()))!.Value;
+            Assert.False(summary.GetProperty("canPlead").GetBoolean());
+            await Act(0, "plead");
+        }
+        else await h.Wait("review", m => m.GetProperty("rejected").GetBoolean());
+        Assert.True(storage.Flush());
+        using var reopened = new Storage(dir);
+        reopened.Load();
+        var player = Stats.From(reopened.History).Single(p => p.Name == "Unit01");
+        Assert.Equal(1, player.Kneels);
+        Assert.Equal(1, player.Coffees);
+        Assert.Equal(accept ? 2 : 1, player.Scores[(int)GameKind.Shape]!.Count);
+        Assert.Equal(accept, reopened.History.Last().Replaced);
+    }
+
+    [Fact]
+    public async Task Three_rounds_lock_roster_and_only_last_awards_coffee()
+    {
+        var (h, codes, ids) = await Roster(2);
+        using var a = await Join(codes[0]);
+        using var b = await Join(codes[1]);
+        await a.Wait("welcome");
+        await b.Wait("welcome");
+        await h.Send(new { type = "config", config = new { game = "Shape", rounds = 3 } });
+        for (var i = 1; i <= 3; i++)
+        {
+            await h.Send(new { type = "start" });
+            await Beat((await h.Wait("start"))!.Value.GetProperty("startIn").GetInt32() + 200, a, b);
+            await a.Send(Circle(i == 3 ? 200 : 30));
+            await b.Send(Circle(i == 3 ? 30 : 200));
+            var result = (await h.Wait("result"))!.Value;
+            var rows = result.GetProperty("ranking").EnumerateArray().ToArray();
+            Assert.Equal(i == 3 ? 1 : 0, rows.Count(x => x.GetProperty("penalty").GetBoolean()));
+            Assert.Equal(ids[0], rows[0].GetProperty("id").GetString());
+            Assert.All(rows, x => Assert.Equal(x.GetProperty("total").GetInt32(), x.GetProperty("scores").EnumerateArray().Sum(v => v.GetInt32())));
+            var roundId = result.GetProperty("roundId").GetString();
+            foreach (var bot in new[] { a, b }) await bot.Send(new { type = "review", roundId, action = "skip" });
+            if (i == 3) break;
+            await h.Wait("lobby", m => m.GetProperty("phase").GetString() == "Lobby");
+            Assert.NotNull(room.AddPlayers("Other"));
+            Assert.NotNull(room.SetConfig(JsonSerializer.SerializeToElement(new { rounds = 1 })));
+            Assert.Null(room.SetConfig(JsonSerializer.SerializeToElement(new { game = "Race" })));
+            Assert.Null(room.SetConfig(JsonSerializer.SerializeToElement(new { game = "Shape" })));
+        }
+        Assert.Equal(3, storage.History.Count);
+        Assert.Equal(1, Stats.From(storage.History).Sum(p => p.Coffees));
+    }
+
     [Fact] // NET-01
     public async Task Roster_rules_and_wrong_codes()
     {
@@ -572,6 +664,20 @@ public sealed class ServerTests : IAsyncLifetime
         using var reopened = new Storage(dir);
         Assert.Equal(5, reopened.Load().Roster.Count);
         Assert.All(Assert.Single(reopened.History).Rows, x => Assert.True(x.Auto));
+    }
+
+    [Fact]
+    public void Personal_scores_include_auto_and_skip_missing_values()
+    {
+        static HistoryEntry Entry(GameKind game, int? score, bool auto = false) =>
+            new("r", DateTime.UtcNow, "완료", new() { Game = game }, "", "",
+                [new("Unit", 1, false, false, 0, Score: score, Auto: auto), new("Other", 2, true, false, 0)]);
+        var stats = Stats.From([Entry(GameKind.Race, 7000), Entry(GameKind.Race, 10000, true),
+            Entry(GameKind.Race, null), Entry(GameKind.Shape, 6234), Entry(GameKind.Disaster, null)]);
+        var scores = stats.Single(p => p.Name == "Unit").Scores;
+        Assert.Equal(new ScoreRange(2, 10000, 7000, 8500), scores[(int)GameKind.Race]);
+        Assert.Equal(new ScoreRange(1, 6234, 6234, 6234), scores[(int)GameKind.Shape]);
+        Assert.Null(scores[(int)GameKind.Disaster]);
     }
 
     [Fact] // 커피는 모두 세고, 자동 플레이로 끝난 판은 1등과 실력에서 뺀다. 벌점이 같으면 함께 1등이다.

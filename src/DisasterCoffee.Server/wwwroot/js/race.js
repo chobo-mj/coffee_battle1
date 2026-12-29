@@ -311,7 +311,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
     if (ms >= 0 && beeped > 0) { beeped = 0; play("go"); play("neigh"); }
     const tune = slow || now.some(r => r.x > line - 220) ? "final" : "race";
     if (ms >= 0 && mood !== tune) { mood = tune; bgm(tune); }
-    if (me < 0) { hint.textContent = "커피 담당이 갈리는 자리를 비추고 있어요"; return; }
+    if (me < 0) { hint.textContent = "이번 판 하위권을 비추고 있어요"; return; }
     const r = now[me], danger = r.place > n - losers, done = r.fate === "Done";
     placeText.textContent = `${r.place}등`;
     risk.textContent = done ? "도착!" : danger ? "커피 위험!" : `${n}명 중`;
@@ -358,7 +358,7 @@ export function showRace(root, m, { myId, auto, net, calm, tools }) {
       finish = v.getUint16(5, true) / 10;
       if (snaps.length && tick <= snaps.at(-1).tick) return;
       snaps.push({ tick, racers });
-      if (v.getUint8(4) & 2 && !decided) { decided = true; shout("커피 담당 결정!", 4000); play("alarm"); }
+      if (v.getUint8(4) & 2 && !decided) { decided = true; shout("경주 종료!", 4000); play("alarm"); }
     },
     events(list) {
       for (const e of list) {

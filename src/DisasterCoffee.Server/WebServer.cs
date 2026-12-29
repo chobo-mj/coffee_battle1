@@ -251,6 +251,7 @@ public sealed class WebServer(Room room, int port, X509Certificate2? certificate
             switch (Text(m, "type"))
             {
                 case "input": room.Input(client, m.GetProperty("x").GetDouble(), m.GetProperty("y").GetDouble(), m.GetProperty("dash").GetBoolean()); break;
+                case "review": room.ReviewAction(client, Text(m, "roundId"), Text(m, "action") ?? ""); break;
                 case "ready": room.SetReady(client, m.GetProperty("ready").GetBoolean()); break;
                 case "auto": room.SetAuto(client, m.GetProperty("on").GetBoolean()); break;
                 case "look": room.SetLook(client, m.GetProperty("skin").GetInt32(), m.GetProperty("color").GetInt32()); break;

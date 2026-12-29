@@ -10,8 +10,9 @@ public sealed record Settings(int Version, MatchConfig Config, List<Profile> Ros
     /// <summary>기본 설정값을 바꾸면 올린다. 옛 파일은 명단만 이어 쓰고 설정은 새 기본값으로 시작한다.</summary>
     public const int Current = 2;
 }
-public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null, int? Score = null, bool Auto = false);
-public sealed record HistoryEntry(string RoundId, DateTime AtUtc, string Status, MatchConfig Config, string Commit, string Seed, List<HistoryRow> Rows);
+public sealed record HistoryRow(string Name, int Damage, bool Penalty, bool Tied, int Handovers, int? StopMs = null, int? Score = null, bool Auto = false, int? Total = null);
+public sealed record HistoryEntry(string RoundId, DateTime AtUtc, string Status, MatchConfig Config, string Commit, string Seed, List<HistoryRow> Rows,
+    int Round = 1, bool Rematch = false, string? PleadedBy = null, bool Replaced = false);
 
 /// <summary>
 /// 방장 PC의 로컬 파일 저장. 디스크가 느려도 경기가 멈추지 않게 쓰기는 따로 하고, 실패하면 될 때까지 다시 쓴다.
@@ -94,6 +95,17 @@ public sealed class Storage : IDisposable
     }
 
     public void Save(Settings settings) => Queue(SettingsFile, settings);
+
+    public void RecordPlea(string roundId, string name, bool accepted)
+    {
+        lock (gate)
+        {
+            var i = history.FindIndex(h => h.RoundId == roundId);
+            if (i < 0) return;
+            history[i] = history[i] with { PleadedBy = name, Replaced = accepted };
+            Queue(HistoryFile, history.ToList());
+        }
+    }
 
     public void Add(HistoryEntry entry)
     {

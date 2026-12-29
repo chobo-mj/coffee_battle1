@@ -26,8 +26,8 @@ export class GameView {
     this.myName = el("div", "name");
     this.hearts = el("div", "hearts");
     for (let i = 0; i < 3; i++) this.hearts.append(icon("heart", 56));
-    this.score = el("div", "score", "벌점 ");
-    this.scoreValue = el("b", "", "0");
+    this.score = el("div", "score", "점수 ");
+    this.scoreValue = el("b", "", "100");
     this.score.append(this.scoreValue);
     this.meter = el("div", "meter");
     this.meterFill = el("i");
@@ -40,7 +40,7 @@ export class GameView {
     this.mine.append(this.myName, this.hearts, this.score, this.riskText, risk, el("div", "stageName", "대시 (Space)"), this.meter, this.state);
     this.board = el("div", "hud board");
     this.boardList = el("ol");
-    this.board.append(el("h4", "", "커피 위험 순위"), this.boardList);
+    this.board.append(el("h4", "", "이번 판 위험 순위"), this.boardList);
     this.alert = el("div", "hud alert");
     this.big = el("div", "bigtext");
     this.tools = el("div", "hud tools");
@@ -134,7 +134,7 @@ export class GameView {
       const dir = Math.random() * 6.3, v = 5 + Math.random() * 5;
       this.bits.push({ name: n % 3 ? "star" : "bean", x: a.x, y, vx: Math.cos(dir) * v + s.kick * 2, vy: Math.sin(dir) * v - 4, size: 11 + Math.random() * 11, born: tick, life: 16 + Math.random() * 10, turn: dir, spin: .3 });
     }
-    if (near) this.texts.push({ x: a.x, y: a.y - 62, text: mine ? (ko ? `쓰러짐! +${amount}` : `벌점 +${amount}`) : `+${amount}`, color: mine ? "#ff5a3c" : "#fff", size: mine ? 36 : 20, born: tick });
+    if (near) this.texts.push({ x: a.x, y: a.y - 62, text: mine ? (ko ? `쓰러짐! −${amount * 3}` : `−${amount * 3}점`) : `−${amount * 3}`, color: mine ? "#ff5a3c" : "#fff", size: mine ? 36 : 20, born: tick });
     if (!mine) { if (near) play("smack"); return; }
     this.shake = this.calm ? 0 : ko ? 34 : 24;
     if (!this.calm) this.freeze = performance.now() + (ko ? 150 : 90);
@@ -434,7 +434,7 @@ export class GameView {
     g.globalAlpha = 1;
   }
 
-  /** 머리 위 체력 3칸과 벌점. 지금 커피 담당 순위인 사람은 커피잔이 뜬다. */
+  /** 머리 위 체력 3칸과 점수. 지금 커피 담당 순위인 사람은 커피잔이 뜬다. */
   drawGauge(a, i, tick, mine, crowd) {
     const g = this.g, w = mine ? 46 : crowd ? 30 : 38, h = mine ? 8 : 6, x = a.x - w / 2, y = a.y - (this.info.actors[i].look.prop ? 68 : 55);   // 머리 장식을 가리지 않는다
     const danger = a.damage > 0 && a.damage >= this.cut, since = tick - this.actors[i].hitAt;
@@ -453,7 +453,7 @@ export class GameView {
       g.beginPath(); g.arc(bx, by, r, 0, 7); g.fill(); g.stroke();
       g.fillStyle = "#fff"; g.textAlign = "center";
       g.font = `${mine ? 14 : 12}px Jua, "Malgun Gothic", sans-serif`;
-      g.fillText(a.damage, bx, by + (mine ? 5 : 4));
+      g.fillText(100 - 3 * a.damage, bx, by + (mine ? 5 : 4));
     }
     if (danger) draw(g, "cup", x - 12, y + 1 + (this.calm ? 0 : Math.sin(tick * .2 + i) * 2), mine ? 26 : 22);
   }
@@ -485,7 +485,7 @@ export class GameView {
     setText(this.time, final ? left.toFixed(1) : String(Math.ceil(left)));
     this.top.classList.toggle("final", final);
     const warn = [...new Set(this.hazards.filter(h => tick >= h.warn && tick < h.start).map(h => KIND[h.kind]))];
-    setText(this.stageName, final ? "벌점 2배!" : warn.length ? `${warn.join(", ")} 조심!` : "커피 담당을 피하세요");
+    setText(this.stageName, final ? "마지막 10초!" : warn.length ? `${warn.join(", ")} 조심!` : "커피 담당을 피하세요");
 
     const count = tick < startTick ? Math.ceil((startTick - tick) / HZ) : tick < startTick + 20 ? "시작!" : left <= 3 && left > 0 ? Math.ceil(left) : "";
     if (count !== this.count) {
@@ -505,9 +505,9 @@ export class GameView {
     const risk = a.damage === 0 ? 0 : clamp(a.damage / Math.max(1, this.cut), 0, 1);
     this.riskFill.style.transform = `scaleX(${risk})`;
     this.riskFill.classList.toggle("full", risk === 1);
-    setText(this.riskText, risk === 1 ? "지금 커피 담당!" : this.cut === 0 ? (this.most === 0 ? "아직 모두 0점" : "0점끼리 7초 대결") : `커피 담당까지 ${this.cut - a.damage}점`);
+    setText(this.riskText, risk === 1 ? "이번 판 위험!" : this.cut === 0 ? (this.most === 0 ? "아직 모두 100점" : "100점 동점") : `위험선까지 ${(this.cut - a.damage) * 3}점`);
     if (this.hp !== a.hp) { this.hp = a.hp; [...this.hearts.children].forEach((c, i) => c.classList.toggle("lost", i >= a.hp)); }
-    setText(this.scoreValue, a.damage);
+    setText(this.scoreValue, 100 - 3 * a.damage);
     this.meterFill.style.transform = `scaleX(${1 - a.cool / 75})`;
     this.meter.classList.toggle("full", a.cool === 0);
     setText(this.state, !a.alive ? `${(a.respawn / HZ).toFixed(1)}초 뒤 부활` : a.ai ? (this.auto ? "자동 플레이 중" : "자동 플레이 중: 움직이면 복귀") : a.phase ? "길막 탈출: 통과 중" : a.safe ? "잠깐 무적" : "");
@@ -529,13 +529,13 @@ export class GameView {
         const li = el("li", (r.damage >= cut && r.damage > 0 ? "danger " : "") + (r.i === this.me ? "self" : ""));
         // 1등 벌점 대비 막대
         li.style.backgroundSize = `${r.damage / max * 100}% 100%`;
-        li.append(el("b", "", r.rank), el("span", "", this.info.actors[r.i].name), el("b", "", r.damage));
+        li.append(el("b", "", r.rank), el("span", "", this.info.actors[r.i].name), el("b", "", 100 - 3 * r.damage));
         return li;
       }));
     }
     const risk = mine && mine.damage > 0 && mine.damage >= cut;
     this.alert.hidden = !risk;
-    if (risk) setText(this.alert, rows.filter(r => r.damage === mine.damage).length > 1 && rows[k]?.damage === cut ? "동점이에요! 이대로면 7초 대결" : "지금 끝나면 커피 담당!");
+    if (risk) setText(this.alert, rows.filter(r => r.damage === mine.damage).length > 1 && rows[k]?.damage === cut ? "이번 판 동점이에요!" : "이번 판 하위권이에요!");
     this.edge.classList.toggle("beat", !!(risk || (final && this.me >= 0)));
   }
 }

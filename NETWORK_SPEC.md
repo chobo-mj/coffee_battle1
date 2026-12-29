@@ -10,7 +10,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 - 참가 코드는 그 자리가 비어 있을 때만 다시 쓸 수 있다(탭을 닫아도 본인이 복귀 가능). 접속 중이면 SLOT_TAKEN.
 - 같은 토큰으로 다시 들어오면(탭 복제, 끊긴 줄 모르는 재접속) 새 연결만 살린다. 이전 연결에는 REPLACED를 보내고 0.1초 뒤 닫는다. 이 안내를 받은 화면은 다시 접속하지 않는다.
 - 방장 화면(/host)은 127.0.0.1 전용 서버에만 있고, 실행할 때마다 바뀌는 128비트 키가 필요하다. 참가자용 서버는 방장이 고른 NIC에 따로 열린다.
-- 네트워크 참가자에게 방장 API 없음. 관전자도 승인된 관전 코드 필요, 최대 5명. 신규 참가는 경기 중이 아닐 때만.
+- 네트워크 참가자에게 방장 API 없음. 관전자도 승인된 관전 코드 필요, 최대 5명. 이름으로 신규 참가는 승부가 시작되기 전과 최종 결과에서 방장이 대기실로 복귀한 뒤에만 가능하다. 세 판 사이에도 본인 토큰이나 개인 링크는 유효하다.
 
 ## 메시지 표
 제어 메시지는 JSON UTF-8 `{type, ...}`, 위치 스냅샷은 이진. WS가 순서를 보장하므로 seq는 두지 않는다. 불필요 null 생략.
@@ -26,10 +26,10 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | C→S pick / steer / boost / use / cheer | value(탈것 번호, 방향 ±1, 출발 신호와의 차이 ms) | 경마 조작. pick은 고르는 동안, 나머지는 달리는 동안만. boost는 stop과 같은 범위로 자르고 첫 번째만 인정 |
 | C→S ping | t, rtt | pong으로 RTT 추정 |
 | S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송. 방장에게는 그보다 host를 먼저 |
-| S→C lobby | phase, slots, config | 변경 시. 끊긴 사이에 무효가 된 판은 result가 오지 않으므로, phase가 Lobby면 화면이 경기를 정리한다 |
+| S→C lobby | phase, slots, config, series | 변경 시. 끊긴 사이에 무효가 된 판은 result가 오지 않으므로, phase가 Lobby면 화면이 경기를 정리한다 |
 | S→C start | roundId, commit, config, w, h, startTick, endTick, actors | 경기 시작 또는 재접속 |
 | S→C hazards | list | 예고가 시작된 재난의 전체 도형. 이후 움직임은 양쪽이 같은 식으로 계산 |
-| S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 벌점, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
+| S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 피격 횟수, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
 | S→C start(도형) | config, startIn, drawMs, minLength, target(각도기), phase, actors(drawn) | 도형 그리기 시작 또는 재접속 |
 | S→C drawn | id, score/angle(본인에게만) | 누군가 그림을 냈을 때. 남의 점수는 결과의 score, stroke, ideal, angle(각도기)로만 공개 |
 | S→C start(경마) | pickIn, startIn(고르기가 끝났으면), vehicles, lanes, finish, boxes, cones, ices, actors(ride) | 경마 시작 또는 재접속. 돌발 사건 일정은 보내지 않는다 |
@@ -38,7 +38,10 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C 이진 스냅샷(경마) | [2][tick i16][n u8][느린 화면/확정 비트][결승선 u16] + 참가자당 8바이트(x u16, 길, 겪는 일, 돌발 행동, 상태 비트, 아이템, 등수) | 30Hz(느린 화면에서는 약 10Hz). 50명 407바이트 |
 | S→C tiebreak | startIn, target, limit, ignore, penalty, players | 담당 경계 동점일 때, 재접속 시 재전송 |
 | S→C stopped | id, ms(본인에게만) | 누군가 멈췄을 때 |
-| S→C result | ranking, seed, commit, configHash, voidReason | 확정 결과 하나, 재접속 시 재전송 |
+| S→C result | roundId, round, rounds, rematch, games, ranking, seed, commit, configHash, voidReason | 누적 하위부터 전송. score, scores, total은 0.01점 단위. 마지막 판만 penalty 확정 |
+| C→S review | roundId, action | skip, extend, plead, yes, no 중 하나. 현재 자리·라운드·단계·시간 검증. 요청자와 관전자는 투표 불가 |
+| S→C review | roundId, remaining, summary, skips, extended, participants, canPlead, voting, voters, voted, yes, needed, rejected | 남은 ms와 감상·발표·투표 상태. 재접속 시 result와 함께 복구. 개인별 찬반은 보내지 않는다 |
+| 방장 config | rounds | 1 또는 3. 세 판 사이에는 rounds, penaltyCount, 명단을 바꿀 수 없다. lobby와 host의 series는 다음 라운드와 누적 점수를 담는다 |
 | S→C error/pong/closed | code 또는 t | 토큰/스택 미표시. closed는 서버 종료 안내이며 0.1초 뒤 연결을 닫는다 |
 
 재난 snapshot에는 이미 공개된 예고 위치/geometry, start/end tick, 현재 방향만 포함. 미래 재난 목록, AI 내부 RNG, 시드 미포함. 대기실 join 실패는 INVALID_CODE / SLOT_TAKEN / ROOM_LOCKED / PROTOCOL_MISMATCH, 들어온 뒤에 끊는 이유는 REMOVED(내보냄) / REPLACED(다른 창). 중도 신규 접속은 기존 슬롯 resume 또는 새 관전자만. protocolVersion 불일치 시 명확히 재접속 안내.
