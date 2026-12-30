@@ -1,4 +1,4 @@
-# <img src="docs/images/icon.webp" width="40" alt=""> 재난 커피 (Disaster Coffee)
+# <img src="docs/images/icon.webp" width="40" alt=""> 오늘 누가 쏴?
 
 점심 커피 살 사람을 정하는 실시간 멀티플레이 게임입니다. **재난 커피, 도형 그리기, 경마** 중에서 고릅니다.
 
@@ -30,7 +30,9 @@
 
 ### 방장: 서버 열고 주소 보내기
 
-[최신 버전 ZIP](https://github.com/chobo-mj/coffee_battle1/releases/latest)을 받아 압축을 풀고 `DisasterCoffee.exe`를 실행하면 방장 화면이 열립니다.
+[최신 버전 ZIP](https://github.com/chobo-mj/coffee_battle1/releases/latest)을 받아 압축을 풀고 `WhoIsBuyingCoffee.exe`를 실행하면 방장 화면이 열립니다.
+
+v2.1.0부터 실행 파일 이름이 바뀌었습니다. 기존 명단과 기록은 같은 저장 폴더에서 읽습니다. 아래 예시 화면의 제목은 이전 버전입니다.
 
 **① [참가 접속 열기]** 를 누릅니다. Windows 방화벽 창이 뜨면 회사 정책에 맞게 허용합니다.
 
@@ -56,6 +58,7 @@
 
 ![참가자가 모인 방장 화면과 게임 시작 버튼](docs/images/5-start.webp)
 
+- 참가자가 브라우저를 닫았다면 명단에서 그 사람 옆의 **[재접속 링크]** 를 눌러 복사한 뒤 본인에게만 보내세요. 기존 자리로 돌아올 수 있습니다.
 - 방장도 하려면 명단에 내 이름을 추가하고 **[방장도 참가]** 에서 고릅니다.
 - 접속하지 않은 사람은 AI가 대신합니다.
 - 접속이 안 되면 [실행방법.txt](docs/실행방법.txt)의 문제 해결을 보세요.

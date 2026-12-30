@@ -201,7 +201,7 @@ public sealed partial class Room(Storage storage)
                 if (NormalizeName(name) is not { } n) return "BAD_NAME";
                 slot = slots.Find(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase));
                 if (slot?.Client != null) return "NAME_TAKEN";
-                // 경기 중에는 이름만으로 남의 캐릭터를 가져갈 수 없다. 본인은 토큰이나 개인 링크로 돌아온다.
+                // 경기 중에는 이름만으로 남의 캐릭터를 가져갈 수 없다. 본인은 토큰이나 재접속 링크로 돌아온다.
                 if (series != null) return "ROOM_LOCKED";
                 if (slot == null)
                 {

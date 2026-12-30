@@ -172,7 +172,7 @@ const release = captureKeys(net, () => inMatch && !tie && !shape && !race && me 
 
 // 이미 열린 탭에 링크를 붙여 넣으면 # 뒤만 바뀌어 브라우저가 페이지를 다시 읽지 않는다.
 addEventListener("hashchange", () => location.reload());
-// 개인 링크나 관전 링크(#코드), 또는 이전 접속 정보가 있으면 바로 들어간다.
+// 재접속 링크나 관전 링크(#코드), 또는 이전 접속 정보가 있으면 바로 들어간다.
 const code = location.hash.slice(1), token = sessionStorage.getItem("token");
 if (code) net.connect({ code });
 else if (token) net.connect({ token });

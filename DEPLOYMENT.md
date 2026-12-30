@@ -1,7 +1,7 @@
 # 오프라인 빌드, 배포 및 운영
 
 ## 개발 목표와 배포 형태
-Windows 11 23H2/24H2 x64, 자체 포함형 DisasterCoffee.exe. 참가 PC는 승인된 Edge/Chrome 브라우저만 필요. 별도 서버 설치/관리자 권한 요구하지 않는 것을 목표로 하며 Windows 방화벽 및 보안 제품 정책은 회사 승인 필요.
+Windows 11 23H2/24H2 x64, 자체 포함형 WhoIsBuyingCoffee.exe. 참가 PC는 승인된 Edge/Chrome 브라우저만 필요. 별도 서버 설치/관리자 권한 요구하지 않는 것을 목표로 하며 Windows 방화벽 및 보안 제품 정책은 회사 승인 필요.
 .NET 10 LTS 후보는 M0에서 SDK 및 Kestrel 조합을 검증하고 global.json, packages.lock.json, source 라이선스 명세를 고정. 실제 빌드 시 호환성·정책이 다른 경우 승인 후 변경. 런타임에서 NuGet/npm/인터넷 접속 금지. HTML/JS/CSS/이미지/폰트는 파일로 번들 및 자체 포함; CDN 금지.
 
 ## M0 빠른 진단
@@ -15,7 +15,7 @@ dotnet test -c Release
 tools/publish.sh
 ```
 `tools/publish.sh`가 자체 포함 단일 EXE와 ZIP, SHA256을 만든다. 정적 자산은 EXE에 내장된다. trim은 쓰지 않는다. 단일 EXE는 실행할 때 임시 폴더에 아무것도 풀지 않는다(IIS 전용 모듈 하나가 풀리던 것을 빼서, 임시 폴더에 쓸 수 없는 PC에서도 켜진다). 패키지를 바꾸면 %TEMP%\.net 에 새로 생기는 것이 없는지 다시 확인한다. 단일 EXE 불가 시 `-p:PublishSingleFile=true`를 뺀 폴더 배포를 쓴다. `.github/workflows/windows.yml`이 Windows 러너에서 테스트·EXE 실행·50명 부하를 확인하고 ZIP을 올린다.
-패키지: DisasterCoffee-win-x64-vX.Y.Z.zip, SHA256 체크섬, README/실행 및 운영 안내, 라이선스. 서명 요구 시 승인된 인증서/절차 사용. 공개 repo에 인증서/비밀키/실사용 데이터 금지. 릴리스 PR/태그 후 CI는 Windows runner, 테스트/패키징 포함; 사내 실행 환경 테스트는 별도.
+패키지: WhoIsBuyingCoffee-win-x64-vX.Y.Z.zip, SHA256 체크섬, README/실행 및 운영 안내, 라이선스. 서명 요구 시 승인된 인증서/절차 사용. 공개 repo에 인증서/비밀키/실사용 데이터 금지. 릴리스 PR/태그 후 CI는 Windows runner, 테스트/패키징 포함; 사내 실행 환경 테스트는 별도.
 
 ## 실행 및 운영
 1. 승인된 폴더에서 실행, 방장 로컬 설정 파일 경로 확인.
@@ -27,7 +27,7 @@ tools/publish.sh
 
 ## 오류 대응
 - 8080 사용 중: 점유 앱 확인 안내, 승인 받은 대체 포트 선택(방화벽 자동 수정 금지).
-- "이미 켜져 있어요": 같은 저장 폴더를 쓰는 재난 커피가 돌고 있다. 먼저 켠 검은 창을 쓰거나 닫는다. 정말 둘이 필요하면 `--port`와 `--data`를 모두 다르게 준다.
+- "이미 켜져 있어요": 같은 저장 폴더를 쓰는 ‘오늘 누가 쏴?’ 서버가 돌고 있다. 먼저 켠 검은 창을 쓰거나 닫는다. 정말 둘이 필요하면 `--port`와 `--data`를 모두 다르게 준다.
 - 다른 PC 접속 불가: 올바른 NIC/주소, 승인 네트워크/방화벽 정책 확인. 보안 프로그램 비활성화 금지. Windows 방화벽 허용은 EXE가 있는 폴더마다 따로라서 새 버전을 다른 폴더에서 켜면 다시 묻는다. 그때 취소하면 차단 규칙이 남아 다시 묻지 않으므로 관리자가 허용으로 바꿔야 한다.
 - HTTP OK/WS 실패: 프록시/보안 정책 담당에 확인, 허용된 대체 설계 없으면 진행 중단.
 - HTTPS 실패: 인증서 만료/SAN/신뢰 확인, 임의 self-signed 배포/검증 우회 금지.

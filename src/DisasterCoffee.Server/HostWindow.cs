@@ -11,7 +11,7 @@ internal static class HostWindow
     {
         if (!OperatingSystem.IsWindows()) yield break;
         nint handle = 0;
-        while ((handle = FindWindowExW(0, handle, "Chrome_WidgetWin_1", "재난 커피 방장")) != 0)
+        while ((handle = FindWindowExW(0, handle, "Chrome_WidgetWin_1", "오늘 누가 쏴? · 방장")) != 0)
             yield return handle;
     }
 

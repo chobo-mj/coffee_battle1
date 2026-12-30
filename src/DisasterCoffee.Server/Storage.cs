@@ -61,7 +61,7 @@ public sealed class Storage : IDisposable
     public IReadOnlyList<HistoryEntry> History { get { lock (gate) return [.. history]; } }
 
     /// <summary>
-    /// 이 폴더를 혼자 쓴다고 표시한다. 이미 다른 재난 커피가 쓰고 있으면 false. 둘이 같은 파일에 쓰면 서로의 기록을 지운다.
+    /// 이 폴더를 혼자 쓴다고 표시한다. 이미 다른 게임 서버가 쓰고 있으면 false. 둘이 같은 파일에 쓰면 서로의 기록을 지운다.
     /// 방금 끈 프로그램이 마무리하는 중일 수 있어 조금 기다려 본다.
     /// </summary>
     public bool Acquire()

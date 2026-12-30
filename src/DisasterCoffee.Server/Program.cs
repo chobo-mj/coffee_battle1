@@ -30,7 +30,7 @@ string? Option(string name)
 if (args.Contains("--help"))
 {
     Console.WriteLine("""
-        DisasterCoffee [옵션]
+        WhoIsBuyingCoffee.exe [옵션]
           --port 8080          사용할 포트
           --data <폴더>        명단/기록 저장 폴더
           --cert <파일.pfx>    참가자용 HTTPS 인증서 (비밀번호는 환경변수 DISASTERCOFFEE_CERT_PASSWORD)
@@ -66,7 +66,7 @@ int GiveUp(string reason)
     return Fail(reason);
 }
 if (!storage.Acquire())
-    return GiveUp("재난 커피가 이미 켜져 있어요. 먼저 켠 검은 창을 확인해 주세요. 하나 더 켜려면 --port 와 --data 로 다른 포트와 다른 저장 폴더를 지정해 주세요.");
+    return GiveUp("오늘 누가 쏴? 프로그램이 이미 켜져 있어요. 먼저 켠 검은 창을 확인해 주세요. 하나 더 켜려면 --port 와 --data 로 다른 포트와 다른 저장 폴더를 지정해 주세요.");
 var room = new Room(storage);
 room.Load();
 using var stop = new CancellationTokenSource();
@@ -82,7 +82,7 @@ loop.Start();
 
 var url = $"http://127.0.0.1:{port}/host#{room.HostKey}";
 Console.WriteLine($"""
-    ☕ 재난 커피 서버가 켜졌어요. 이 창을 닫으면 게임도 종료돼요.
+    ☕ 오늘 누가 쏴? 서버가 켜졌어요. 이 창을 닫으면 게임도 종료돼요.
 
     방장 화면: {url}
     (이 주소는 방장만 쓰는 비밀 주소예요. 다른 사람에게 보내지 마세요.)

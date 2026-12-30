@@ -29,7 +29,7 @@ input:focus, textarea:focus { border-color: var(--ink); outline: none; }
 
 .hero { background: url(/assets/hero.webp) center / cover; display: grid; place-items: center end; padding: 24px 9vw; }
 .hero .card { width: 360px; max-width: 100%; }
-.hero h1 { font-size: 56px; line-height: 1.1; color: var(--coral-d); }
+.hero h1 { font-size: 48px; line-height: 1.1; color: var(--coral-d); }
 .hero .lead { margin: 6px 0 16px; }
 
 .lobby { display: grid; grid-template-columns: 1fr 340px; gap: 18px; padding: 0 24px 24px; align-items: start; }
