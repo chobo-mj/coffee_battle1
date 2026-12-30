@@ -142,10 +142,11 @@ function renderLobby() {
   const c = lobby.config, drawing = c.game === "Shape", onOff = v => v ? "켜짐" : "꺼짐";
   $("howDisaster").hidden = c.game !== "Disaster";
   $("howRace").hidden = c.game !== "Race";
-  $("howShape").hidden = !drawing || c.shape === "Angle";
+  $("howVsem").hidden = !drawing || c.shape !== "Vsem";
+  $("howShape").hidden = !drawing || c.shape === "Angle" || c.shape === "Vsem";
   $("howAngle").hidden = !drawing || c.shape !== "Angle";
   const format = (lobby.series?.rematch ? "재경기 · " : "") + (c.rounds === 3 ? "세판승부 " + (lobby.series?.round ?? 1) + "/3" : "단판승부");
-  $("rules").replaceChildren(...[["승부 방식", format], ...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
+  $("rules").replaceChildren(...[["승부 방식", format], ...(drawing ? [["게임", "도형 그리기"], ["커피 담당", `${c.penaltyCount}명`], ["그릴 도형", SHAPE[c.shape]], ...(c.shape === "Angle" ? [["각도 범위", `0~${c.angleMax}도`]] : []), ["선 안 보이기", onOff(c.hideLine)], c.shape === "Vsem" ? ["보조눈금", onOff(!c.hideTicks)] : ["움직이는 종이", onOff(c.moveCanvas)], ["AI 실력", LABEL.ai[c.ai]]]
     : c.game === "Race" ? [["게임", "경마"], ["커피 담당", `하위 ${c.penaltyCount}명`], ["경기 시간", "1분쯤"], ["AI 실력", LABEL.ai[c.ai]]]
     : [["게임", "재난 커피"], ["커피 담당", `${c.penaltyCount}명`], ["시간", `${c.durationSeconds}초`], ["재난 난이도", LABEL.difficulty[c.difficulty]],
     ["캐릭터 충돌", LABEL.collision[c.collision]], ["AI 실력", LABEL.ai[c.ai]], ["운 요소", c.luck]])].map(([k, v]) => {

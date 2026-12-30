@@ -232,6 +232,87 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(1, Stats.From(storage.History).Sum(p => p.Coffees));
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Solo_host_can_extend_skip_and_confirm_one_rematch(bool seated)
+    {
+        var (h, _, ids) = await Roster(2);
+        var cfg = new MatchConfig { Game = GameKind.Shape, Shape = Shape.Vsem };
+        var seed = Enumerable.Range(0, 100).Select(BitConverter.GetBytes).First(bytes =>
+        {
+            var g = new ShapeGame(cfg, ids, bytes);
+            g.AiStep(0, 9000);
+            g.AiStep(1, 9000);
+            return g.ScoreOf(0) < g.ScoreOf(1);
+        });
+        room.NewSeed = () => seed;
+        if (seated)
+        {
+            await h.Send(new { type = "play", id = ids[0] });
+            await h.Send(new { type = "auto", on = true });
+        }
+        await h.Send(new { type = "config", config = new { game = "Shape", shape = "Vsem", moveCanvas = true } });
+        await h.Send(new { type = "start" });
+        var start = (await h.Wait("start"))!.Value;
+        Assert.False(start.GetProperty("config").GetProperty("moveCanvas").GetBoolean());
+        Assert.False(start.GetProperty("config").GetProperty("hideTicks").GetBoolean());
+        // 안내 5초 + AI 제출 최대 9초 + 마감 연출 2.5초.
+        var result = (await h.Wait("result", null, 20000))!.Value;
+        Assert.Equal(ids[0], result.GetProperty("ranking")[0].GetProperty("id").GetString());
+        Assert.Equal(start.GetProperty("vsem").GetRawText(), result.GetProperty("vsem").GetRawText());
+        Assert.All(storage.History.Single().Rows, row => Assert.True(row.Auto));
+        var roundId = result.GetProperty("roundId").GetString();
+        using var watcher = await Join(room.SpectatorCode);
+        await watcher.Wait("review");
+        await watcher.Send(new { type = "review", roundId, action = "skip" });
+        await h.Send(new { type = "review", roundId, action = "extend" });
+        await h.Wait("review", m => m.GetProperty("extended").GetBoolean());
+        await h.Send(new { type = "review", roundId, action = "skip" });
+        await h.Wait("review", m => m.GetProperty("summary").GetBoolean());
+        await h.Send(new { type = "review", roundId, action = "soloPlead" });
+        var replay = (await h.Wait("start"))!.Value;
+        Assert.NotEqual(roundId, replay.GetProperty("roundId").GetString());
+        Assert.Equal("Unit01", storage.History.Single().PleadedBy);
+        Assert.True(storage.History.Single().Replaced);
+        var nextId = replay.GetProperty("roundId").GetString();
+        await h.Wait("result", null, 20000);
+        await h.Send(new { type = "review", roundId = nextId, action = "skip" });
+        var end = (await h.Wait("review", m => m.GetProperty("summary").GetBoolean()))!.Value;
+        Assert.False(end.GetProperty("canPlead").GetBoolean());
+        await h.Send(new { type = "review", roundId = nextId, action = "soloPlead" });
+        await h.Send(new { type = "lobby" });
+        await h.Wait("lobby", m => m.GetProperty("phase").GetString() == "Lobby");
+    }
+
+    [Fact]
+    public async Task Vsem_rejects_forbidden_area_and_host_cannot_bypass_vote()
+    {
+        var (h, codes, ids) = await Roster(2);
+        using var b = await Join(codes[1]);
+        await b.Wait("welcome");
+        await h.Send(new { type = "play", id = ids[0] });
+        await h.Send(new { type = "config", config = new { game = "Shape", shape = "Vsem", hideTicks = true } });
+        await h.Send(new { type = "start" });
+        var start = (await h.Wait("start"))!.Value;
+        var q = start.GetProperty("vsem").Deserialize<VsemQuestion>(Json.Options)!;
+        Assert.InRange(Math.Abs(q.TiltDegrees), 9, 18);
+        Assert.Equal(q, (await b.Wait("start"))!.Value.GetProperty("vsem").Deserialize<VsemQuestion>(Json.Options));
+        Assert.True(start.GetProperty("config").GetProperty("hideTicks").GetBoolean());
+        await Beat(start.GetProperty("startIn").GetInt32() + 200, h, b);
+        var length = (int)Math.Round(1000.0 * q.TargetNm / q.ScaleNm / q.Divisor);
+        await h.Send(new { type = "draw", points = new[] { 0, 200, length, q.DrawHeight } });
+        await h.Send(new { type = "draw", points = new[] { 0, 100, 30, 100 } });
+        Assert.Equal(0, (await h.Wait("drawn"))!.Value.GetProperty("score").GetInt32());
+        Assert.False((await b.Wait("drawn"))!.Value.TryGetProperty("lengthNm", out _));
+        await b.Send(new { type = "draw", points = new[] { 0, 100, length, 100 } });
+        var roundId = (await h.Wait("result"))!.Value.GetProperty("roundId").GetString();
+        foreach (var bot in new[] { h, b }) await bot.Send(new { type = "review", roundId, action = "skip" });
+        await h.Wait("review", m => m.GetProperty("summary").GetBoolean());
+        await h.Send(new { type = "review", roundId, action = "soloPlead" });
+        await h.Send(new { type = "review", roundId, action = "plead" });
+        await b.Wait("review", m => m.GetProperty("voting").GetBoolean());
+        Assert.False(storage.History.Single().Replaced);
+    }
+
     [Fact] // NET-01
     public async Task Roster_rules_and_wrong_codes()
     {

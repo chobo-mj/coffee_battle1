@@ -10,7 +10,7 @@ import { captureKeys } from "./input.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const DEFAULTS = { rounds: 1, durationSeconds: 60, penaltyCount: 1, difficulty: "Hard", collision: "Strong", ai: "Expert", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false };
+const DEFAULTS = { rounds: 1, durationSeconds: 60, penaltyCount: 1, difficulty: "Hard", collision: "Strong", ai: "Expert", luck: 60, shape: "Circle", angleMax: 360, hideLine: false, moveCanvas: false, hideTicks: false };
 const ON_OFF = [[false, "꺼짐"], [true, "켜짐"]];
 // 마지막 값은 그 설정을 쓰는 게임이나 도형. 없으면 모든 게임에 쓴다.
 const FIELDS = [
@@ -19,6 +19,7 @@ const FIELDS = [
   ["shape", "그릴 도형", Object.entries(SHAPE), "Shape"],
   ["angleMax", "각도 범위", [[360, "0~360도"], [720, "0~720도"]], "Angle"],
   ["hideLine", "선 안 보이기", ON_OFF, "Shape"],
+  ["hideTicks", "보조눈금 끄기", ON_OFF, "Vsem"],
   ["moveCanvas", "움직이는 종이", ON_OFF, "Shape"],
   ["durationSeconds", "게임 시간", [[30, "30초"], [45, "45초"], [60, "60초"]], "Disaster"],
   ["difficulty", "재난 난이도", [["Easy", "평화"], ["Normal", "보통"], ["Hard", "지옥"]], "Disaster"],
@@ -119,7 +120,7 @@ function buildSettings() {
     if (key === "game") root.prepend(f); else root.append(f);
     return () => {
       const c = state.config;
-      f.hidden = game && game !== c.game && !(c.game === "Shape" && game === c.shape);
+      f.hidden = (game && game !== c.game && !(c.game === "Shape" && game === c.shape)) || (key === "moveCanvas" && c.shape === "Vsem");
       buttons.forEach(([v, b]) => { b.ariaPressed = String(c[key] === v); b.disabled = (key === "rounds" && !!state.series) || key === "moveCanvas" && c.shape === "Angle"; });
     };
   });
@@ -146,7 +147,7 @@ function rosterRow(s) {
   on.onchange = () => net.send({ type: "edit", id: s.id, enabled: on.checked });
   const name = el("input", "name"); name.value = s.name; name.dataset.id = s.id; name.ariaLabel = "이름";
   name.onchange = () => net.send({ type: "edit", id: s.id, name: name.value.normalize() });
-  const status = el("span", s.connected ? "on-line" : "off-line", !s.enabled ? "쉬는 중" : !s.connected ? "미접속 (자동)" : `${s.id === state.me ? "방장 (나)" : s.auto ? "접속 (자동)" : s.ready ? "준비 완료" : "직접 플레이"}${s.rtt >= 0 ? ` ${s.rtt}ms` : ""}`);
+  const status = el("span", s.connected ? "on-line" : "off-line", !s.enabled ? "쉬는 중" : !s.connected ? "미접속 (자동)" : `${s.id === state.me ? (s.auto ? "방장 (자동)" : "방장 (나)") : s.auto ? "접속 (자동)" : s.ready ? "준비 완료" : "직접 플레이"}${s.rtt >= 0 ? ` ${s.rtt}ms` : ""}`);
   const link = el("button", "ghost", "개인 링크"), again = el("button", "ghost", "내보내기"), remove = el("button", "ghost", "삭제");
   link.title = "이 사람만 쓰는 링크. 경기 중에 브라우저를 껐을 때도 이 링크로 돌아올 수 있어요.";
   again.disabled = !s.connected || s.id === state.me;
@@ -212,8 +213,12 @@ function render() {
   $("count").textContent = `${players.length}명`;
   // 이름을 고치는 중에는 표를 다시 그리지 않는다.
   if (!document.activeElement?.classList.contains("name")) $("roster").tBodies[0].replaceChildren(...state.slots.map(rosterRow));
-  $("hostPlay").replaceChildren(new Option("안 함 (구경만)", ""), ...players.filter(s => !s.connected || s.id === state.me).map(s => new Option(`${s.name}(으)로 직접 플레이`, s.id)));
+  $("hostPlay").replaceChildren(new Option("안 함 (구경만)", ""), ...players.filter(s => !s.connected || s.id === state.me).map(s => new Option(`${s.name}(으)로 참가`, s.id)));
   $("hostPlay").value = state.me ?? "";
+  const me = state.slots.find(s => s.id === state.me);
+  $("hostAuto").hidden = !me;
+  $("hostAuto").textContent = me?.auto ? "방장 자동 플레이 중 · 직접 플레이로 전환" : "방장도 자동 플레이";
+  $("hostAuto").ariaPressed = String(!!me?.auto);
   $("look").hidden = !state.me;
   picker.update(state.slots.find(s => s.id === state.me)?.look);
   const chosen = $("adapter").value;
@@ -263,6 +268,7 @@ $("copyUrl").onclick = () => copy(state.network.url);
 $("copySpectator").onclick = () => copy(`${base()}/#${state.spectatorCode}`);
 $("sound").onclick = e => { toggleSound(); e.target.textContent = soundLabel(); };
 show("room");
+$("hostAuto").onclick = () => net.send({ type: "auto", on: !state.slots.find(s => s.id === state.me)?.auto });
 $("hostPlay").onchange = e => { const id = e.target.value; if (id) sessionStorage.setItem("hostPlay", id); else sessionStorage.removeItem("hostPlay"); net.send({ type: "play", id }); };
 $("start").onclick = () => net.send({ type: "start" });
 $("look").onclick = () => picker.open();

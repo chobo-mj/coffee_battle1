@@ -2,6 +2,7 @@
 import { face } from "./art.js";
 import { play, bgm, toggleSound, soundLabel } from "./sound.js";
 import { seconds } from "./tiebreak.js";
+import { distanceLabel } from "./vsem.js";
 import { drawing } from "./shape.js";
 import { raceIcon } from "./race.js";
 
@@ -26,8 +27,8 @@ export function showResult(root, r, { myId, host, net, calm }) {
   const mine = r.ranking.find(x => x.id === myId), last = r.ranking[0], ordered = r.ranking.toReversed();
   const send = action => net.send({ type: "review", roundId: r.roundId, action });
   const sound = button(soundLabel(), () => { toggleSound(); sound.textContent = soundLabel(); }, "ghost");
-  const skip = button("넘기기", () => send("skip"));
-  const extend = button("더 오래보기 +20초", () => send("extend"), "ghost");
+  const skip = button("스킵", () => send("skip"), "skip-round");
+  const extend = button("시간 연장 +20초", () => send("extend"), "extend-round");
   const title = el("h2"), label = el("span", "recap-label");
   const proof = el("details", "proof");
   proof.append(el("summary", "", "공정성 확인 정보"));
@@ -41,7 +42,7 @@ export function showResult(root, r, { myId, host, net, calm }) {
   let state, end, timer, drama, selected;
   const countdown = () => { clock.textContent = Math.max(0, Math.ceil((end - performance.now()) / 1000)) + "초"; };
   head.append(label, title, sound);
-  box.append(head, body, proof, footer);
+  box.append(head, body, footer, proof);
   root.append(box);
 
   function select(x, b) {
@@ -55,10 +56,13 @@ export function showResult(root, r, { myId, host, net, calm }) {
       art.append(face(x.look, x.penalty && state.summary ? "k" : "a"));
       if (x.ride) art.append(raceIcon("v_" + x.ride.key));
     }
-    const detail = r.game === "Shape" ? r.target ? "목표 " + r.target + "°  ·  " + (x.angle == null ? "미제출" : x.angle + "°") : "점선은 가장 잘 맞는 도형이에요"
+    const detail = r.vsem ? "점선 목표 " + distanceLabel(r.vsem.targetNm) + "  ·  " + (x.lengthNm == null ? "미제출" : "실선 " + distanceLabel(x.lengthNm))
+      : r.game === "Shape" ? r.target ? "목표 " + r.target + "°  ·  " + (x.angle == null ? "미제출" : x.angle + "°") : "점선은 가장 잘 맞는 도형이에요"
       : x.ride ? x.ride.name + "  ·  " + x.damage + "등  ·  " + (x.timeMs == null ? "미도착" : (x.timeMs / 1000).toFixed(2) + "초")
       : "피격 " + x.damage + "회  ·  −" + x.damage * 3 + "점" + (x.handovers ? "  ·  자동 전환 있음" : "");
     info.replaceChildren(el("h3", "", x.name + (x === mine ? " (나)" : "")), art, el("strong", "", score(x.score) + "점"), el("span", "", detail));
+    if (r.vsem && x.lengthNm != null)
+      info.append(el("small", "", "오차 " + Math.abs(x.lengthNm - r.vsem.targetNm).toFixed(2) + " nm · " + r.vsem.zeroErrorNm + " nm부터 0점"));
     if (x.tied) info.append(el("small", "", "7초 맞추기 " + record(x) + miss(x)));
   }
 
@@ -90,9 +94,9 @@ export function showResult(root, r, { myId, host, net, calm }) {
 
   function gallery() {
     label.textContent = (r.rematch ? "재경기 · " : "") + r.round + " / " + r.rounds + " 라운드";
-    title.textContent = games[r.game] + " 감상하기";
+    title.textContent = (r.vsem ? "VSEM" : games[r.game]) + " 감상하기";
     footer.append(clock, el("span", "", r.round === r.rounds ? "뒤 최종 발표" : "뒤 대기실로"));
-    if (mine) footer.append(extend, skip);
+    if (mine || host) footer.append(extend, skip);
     renderList(false);
     bgm("gallery");
     play("sparkle");
@@ -162,10 +166,17 @@ export function showResult(root, r, { myId, host, net, calm }) {
       else footer.append(el("span", "", voted ? "투표 완료" : "투표를 기다리고 있어요"));
       return;
     }
-    if (box.querySelector(".pleading")) { box.append(footer); summary(false); return; }
+    if (box.querySelector(".pleading")) { proof.before(footer); summary(false); return; }
     footer.replaceChildren();
     if (s.rejected) footer.append(el("span", "", "과반수 허락을 받지 못했어요. 결과가 유지됩니다."));
-    else if (s.canPlead && last === mine) footer.append(button("결과에 승복할 수 없음! 다시 하자고 조르기", () => send("plead"), "refuse"));
+    else if (s.canPlead && (last === mine || (host && !s.participants))) {
+      const solo = host && s.participants === (mine ? 1 : 0);
+      const text = !mine ? "꼴찌 대신 빌기 · 다시 하자고 조르기" : "빌기 · 결과에 승복할 수 없음! 다시 하자고 조르기";
+      footer.append(button(text, () => {
+        if (!solo) send("plead");
+        else if (confirm(last.name + "님의 무릎꿇기 1회로 기록하고 처음부터 다시 할까요? 다른 접속 참가자가 없어 투표 없이 한 번만 재경기해요.")) send("soloPlead");
+      }, "refuse"));
+    }
     if (host) footer.append(button("대기실로", () => net.send({ type: "lobby" })));
     else if (!footer.childElementCount) footer.append(el("span", "", "방장이 대기실로 돌아가면 함께 이동해요."));
   }
@@ -182,9 +193,11 @@ export function showResult(root, r, { myId, host, net, calm }) {
       if (!s.summary) {
         if (!prev) gallery();
         extend.disabled = s.extended;
-        extend.textContent = s.extended ? "20초 연장됨" : "더 오래보기 +20초";
-        skip.disabled = s.skips.includes(myId);
-        skip.textContent = (skip.disabled ? "넘기기 완료 " : "넘기기 ") + s.skips.length + "/" + s.participants;
+        extend.textContent = s.extended ? "20초 연장됨" : "시간 연장 +20초";
+        const waiting = !mine && s.participants > 0;
+        skip.disabled = waiting || s.skips.includes(myId);
+        skip.textContent = !s.participants ? "바로 스킵" :
+          (waiting ? "참가자 스킵 대기 " : skip.disabled ? "스킵 완료 " : "스킵 ") + s.skips.length + "/" + s.participants;
       } else if (!prev?.summary) summary(!!prev && !s.voting);
       else if (drama) { if (s.voting) drama(); }
       else actions();

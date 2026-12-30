@@ -8,7 +8,7 @@ public sealed class ShapeGame : IRound
     public const int DrawMs = 10000;
     public const int MaxPoints = 400;
     /// <summary>점을 찍거나 살짝 그은 것은 실수로 보고 받지 않는다. 각도기는 4도쯤이다.</summary>
-    public double MinLength => config.Shape == Shape.Angle ? 30 : 150;
+    public double MinLength => Vsem != null ? 10 : config.Shape == Shape.Angle ? 30 : 150;
     /// <summary>각도기: 가운데에서 끝점까지의 길이.</summary>
     const double Arm = 400;
     const double MinRadius = 80, MinLine = 400;
@@ -29,6 +29,7 @@ public sealed class ShapeGame : IRound
     public double Phase { get; }
     /// <summary>각도기: 제시한 각도(도).</summary>
     public int Target { get; }
+    public VsemQuestion? Vsem { get; }
     public IReadOnlyList<(string Id, int Damage)> Standing => [.. Ids.Select((id, i) => (id, FullScore - scores[i]))];
 
     public ShapeGame(MatchConfig config, IReadOnlyList<string> ids, byte[] seed)
@@ -37,6 +38,7 @@ public sealed class ShapeGame : IRound
         this.config = config;
         Ids = ids;
         tieRng = new Rng(seed, "tie");
+        if (config.Shape == Shape.Vsem) Vsem = VsemQuestion.Create(new Rng(seed, "vsem"));
         Phase = new Rng(seed, "canvas").Range(0, Math.Tau);
         // 0, 360, 720도 근처는 움직이지 않은 것과 비슷하므로 내지 않는다.
         var pick = new Rng(seed, "angle");
@@ -59,12 +61,25 @@ public sealed class ShapeGame : IRound
     /// <summary>그린 선에 가장 잘 맞는 반듯한 도형. 점수가 왜 그런지 겹쳐 보여준다.</summary>
     public int[]? IdealOf(int i) => Flat(ideals[i]);
     static int[]? Flat((double X, double Y)[]? p) => p?.SelectMany(q => new[] { (int)Math.Round(q.X), (int)Math.Round(q.Y) }).ToArray();
+    public double? LengthNmOf(int i) => Vsem is { } q && strokes[i] is [var a, var b]
+        ? Math.Round(q.ToNm(double.Hypot(b.X - a.X, b.Y - a.Y)), 2) : null;
     public bool AllDrawn => strokes.All(s => s != null);
 
     /// <summary>처음 낸 그림 하나만 받는다.</summary>
     public bool Submit(int i, IReadOnlyList<(double X, double Y)> points)
     {
-        if (strokes[i] != null || points.Count is < 3 or > MaxPoints || Resample(points) is not { } even) return false;
+        if (strokes[i] != null || points.Count > MaxPoints) return false;
+        if (Vsem is { } q)
+        {
+            if (points is not [var a, var b] || !q.Inside(a) || !q.Inside(b)) return false;
+            var distance = double.Hypot(b.X - a.X, b.Y - a.Y);
+            if (distance < MinLength) return false;
+            strokes[i] = [a, b];
+            ideals[i] = q.Ideal(a, b, distance);
+            scores[i] = q.Score(q.ToNm(distance));
+            return true;
+        }
+        if (points.Count < 3 || Resample(points) is not { } even) return false;
         strokes[i] = even;
         var (score, ideal) = Grade(even);
         scores[i] = (int)Math.Round(FullScore * Math.Clamp(score, 0, 1));
@@ -202,6 +217,7 @@ public sealed class ShapeGame : IRound
     /// <summary>너무 잘 그린 그림(직선 빼고)은 버리고 다시 그린다.</summary>
     (double, double)[] AiStroke(Rng rng)
     {
+        if (Vsem != null) return Vsem.AiStroke(rng, config.Ai);
         while (true)
         {
             var stroke = config.Shape == Shape.Angle ? Turn(rng) : Wobbly(rng);

@@ -22,7 +22,8 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | C→S input | x, y(-1..1), dash | 경기 중 자기 캐릭터만, 벡터 정규화. 길이 0.001 미만은 멈춤 |
 | C→S auto | on | 본인 자동/직접 전환 |
 | C→S stop | ms | 7초 맞추기에서 자기 타이머 정지. 서버 시계 기준 [-300ms, 0]으로 자르고 첫 번째만 인정. 서버가 멈췄다 깨어난 직후에는 멈춘 시간만큼 더 이른 값도 받는다 |
-| C→S draw | points(x, y 번갈아, 0~1000 정수) | 도형 그리기에서 자기 그림, 시작 뒤 첫 번째만 인정. 점수는 서버가 계산 |
+| C→S config (VSEM) | game=Shape, shape=Vsem, hideTicks | 기본 false. 서버는 moveCanvas를 false로 고정 |
+| C→S draw | points(x, y 번갈아, 0~1000 정수) | 도형 그리기에서 자기 그림, 시작 뒤 첫 유효 제출만 인정. Vsem은 금지 영역 위의 두 끝점만 허용. 점수는 서버가 계산 |
 | C→S pick / steer / boost / use / cheer | value(탈것 번호, 방향 ±1, 출발 신호와의 차이 ms) | 경마 조작. pick은 고르는 동안, 나머지는 달리는 동안만. boost는 stop과 같은 범위로 자르고 첫 번째만 인정 |
 | C→S ping | t, rtt | pong으로 RTT 추정 |
 | S→C welcome | role, id, name, token | 접속 성공 후 전체 상태(lobby, start, hazards 또는 result) 전송. 방장에게는 그보다 host를 먼저 |
@@ -30,8 +31,8 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C start | roundId, commit, config, w, h, startTick, endTick, actors | 경기 시작 또는 재접속 |
 | S→C hazards | list | 예고가 시작된 재난의 전체 도형. 이후 움직임은 양쪽이 같은 식으로 계산 |
 | S→C 이진 스냅샷 | [1][tick u16][n u8] + 참가자당 9바이트(x, y, 상태 비트, hp, 피격 횟수, 대시, 부활) | 30Hz, 최신 것만 유지. 50명 454바이트 |
-| S→C start(도형) | config, startIn, drawMs, minLength, target(각도기), phase, actors(drawn) | 도형 그리기 시작 또는 재접속 |
-| S→C drawn | id, score/angle(본인에게만) | 누군가 그림을 냈을 때. 남의 점수는 결과의 score, stroke, ideal, angle(각도기)로만 공개 |
+| S→C start(도형) | config, startIn, drawMs, minLength, target(각도기), vsem(divisor, scaleNm, targetNm, drawHeight, tiltDegrees, zeroErrorNm), phase, actors(drawn) | 도형 그리기 시작 또는 재접속 |
+| S→C drawn | id, score/angle 및 Vsem의 stroke/lengthNm(본인에게만) | 누군가 그림을 냈을 때. 남의 점수는 결과의 score, stroke, ideal, angle(각도기), lengthNm(Vsem)로만 공개. result에 vsem도 포함 |
 | S→C start(경마) | pickIn, startIn(고르기가 끝났으면), vehicles, lanes, finish, boxes, cones, ices, actors(ride) | 경마 시작 또는 재접속. 돌발 사건 일정은 보내지 않는다 |
 | S→C picked / rides | id, ride / rides, startIn | 누가 무엇을 골랐는지, 마감과 출발까지 남은 시간 |
 | S→C race | list(kind, who, target, text, id, x, lane) | 아이템·응원·돌발 사건처럼 화면에 보여줄 일 |
@@ -39,7 +40,7 @@ Kestrel 기본 8080, 승인된 로컬 NIC의 IPv4에 bind. 방장 화면에 실�
 | S→C tiebreak | startIn, target, limit, ignore, penalty, players | 담당 경계 동점일 때, 재접속 시 재전송 |
 | S→C stopped | id, ms(본인에게만) | 누군가 멈췄을 때 |
 | S→C result | roundId, round, rounds, rematch, games, ranking, seed, commit, configHash, voidReason | 누적 하위부터 전송. score, scores, total은 0.01점 단위. 마지막 판만 penalty 확정 |
-| C→S review | roundId, action | skip, extend, plead, yes, no 중 하나. 현재 자리·라운드·단계·시간 검증. 요청자와 관전자는 투표 불가 |
+| C→S review | roundId, action | skip, extend, plead, soloPlead, yes, no 중 하나. soloPlead는 다른 참가자가 없는 방장이 꼴찌이거나 전원 미접속인 경우에만 허용. 현재 자리·라운드·단계·시간 검증. 요청자와 관전자는 투표 불가 |
 | S→C review | roundId, remaining, summary, skips, extended, participants, canPlead, voting, voters, voted, yes, needed, rejected | 남은 ms와 감상·발표·투표 상태. 재접속 시 result와 함께 복구. 개인별 찬반은 보내지 않는다 |
 | 방장 config | rounds | 1 또는 3. 세 판 사이에는 rounds, penaltyCount, 명단을 바꿀 수 없다. lobby와 host의 series는 다음 라운드와 누적 점수를 담는다 |
 | S→C error/pong/closed | code 또는 t | 토큰/스택 미표시. closed는 서버 종료 안내이며 0.1초 뒤 연결을 닫는다 |

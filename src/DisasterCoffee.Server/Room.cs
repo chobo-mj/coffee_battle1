@@ -119,7 +119,7 @@ public sealed partial class Room(Storage storage)
     {
         storage.Changed = Changed;
         var s = storage.Load();
-        if (s.Config.Validate(50) == null) config = s.Config;
+        if (s.Config.Validate(50) == null) config = NormalizeConfig(s.Config);
         // 직접 고친 파일에 같은 사람이 두 번 있으면 결과를 만들 때 구분할 수 없다.
         foreach (var p in s.Roster.OfType<Profile>().Take(50))
             if (p.Id is { Length: > 0 } && NormalizeName(p.Name) is { } name && !Taken(name, null) && !slots.Exists(x => x.Id == p.Id))
@@ -270,7 +270,7 @@ public sealed partial class Room(Storage storage)
             {
                 slot.Client = client;
                 slot.Token = null;
-                slot.Auto = false;
+                if (series == null) slot.Auto = false;
                 slot.Ready = true;
                 slot.LastSeen = slot.LastMoved = Stopwatch.GetTimestamp();
                 client.Slot = slot;
@@ -347,7 +347,7 @@ public sealed partial class Room(Storage storage)
         {
             if (client.Slot is not { Auto: false } s || s.Client != client || match is not { Drawing: { } drawing, Tie: null } m) return;
             var i = Array.IndexOf(m.Slots, s);
-            if (i < 0 || m.DrawingMs(Stopwatch.GetTimestamp()) < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
+            if (i < 0 || xy.Length % 2 != 0 || xy.Length > 2 * ShapeGame.MaxPoints || m.DrawingMs(Stopwatch.GetTimestamp()) < 0 || m.DrawingClosedMs != null || xy.Any(v => v is < 0 or > ShapeGame.Size)) return;
             if (drawing.Submit(i, [.. xy.Chunk(2).Where(p => p.Length == 2).Select(p => ((double)p[0], (double)p[1]))])) Drawn(m, drawing, i);
         }
     }
@@ -465,6 +465,9 @@ public sealed partial class Room(Storage storage)
 
     void Save() => storage.Save(new(Settings.Current, config, [.. slots.Select(s => new Profile(s.Id, s.Name, s.Enabled, s.Look.Skin, s.Look.Color))]));
 
+    static MatchConfig NormalizeConfig(MatchConfig value) =>
+        value.Shape is Shape.Angle or Shape.Vsem ? value with { MoveCanvas = false } : value;
+
     /// <summary>보낸 항목만 바꾼다. 전체를 받으면 연달아 누른 변경이 서로를 되돌린다.</summary>
     public string? SetConfig(JsonElement change)
     {
@@ -473,8 +476,7 @@ public sealed partial class Room(Storage storage)
             if (Phase != Phase.Lobby) return "경기 중에는 설정을 바꿀 수 없어요.";
             var merged = JsonSerializer.SerializeToNode(config, Json.Options)!;
             foreach (var p in change.EnumerateObject()) merged[p.Name] = JsonNode.Parse(p.Value.GetRawText());
-            var next = merged.Deserialize<MatchConfig>(Json.Options)!;
-            if (next.Shape == Shape.Angle) next = next with { MoveCanvas = false };   // 각도기 종이는 움직이지 않는다
+            var next = NormalizeConfig(merged.Deserialize<MatchConfig>(Json.Options)!);
             if (next.Validate(50) is { } error) return error;
             if (series != null && (config.Rounds != next.Rounds || config.PenaltyCount != next.PenaltyCount))
                 return "승부 중에는 판수와 담당 인원을 바꿀 수 없어요.";
@@ -674,7 +676,8 @@ public sealed partial class Room(Storage storage)
     }
 
     static object DrawnBy(Match m, ShapeGame drawing, int i, Client c) => c.Slot == m.Slots[i]
-        ? new { type = "drawn", m.Slots[i].Id, score = drawing.ScoreOf(i), angle = drawing.AngleOf(i) }
+        ? new { type = "drawn", m.Slots[i].Id, score = drawing.ScoreOf(i), angle = drawing.AngleOf(i),
+            lengthNm = drawing.LengthNmOf(i), stroke = drawing.Vsem != null ? drawing.StrokeOf(i) : null }
         : new { type = "drawn", m.Slots[i].Id };
 
     void DrawingTick(Match m, ShapeGame drawing)
@@ -795,6 +798,7 @@ public sealed partial class Room(Storage storage)
             configHash = m.Config.Hash(m.Slots.Select(s => s.Id)),
             game = m.Config.Game, round, m.Config.Rounds, active.Rematch,
             games = active.Completed.Select(x => x.Game).ToArray(),
+            vsem = m.Drawing?.Vsem,
             target = m.Drawing is { } d && m.Config.Shape == Shape.Angle ? d.Target : (int?)null,
             ranking = ranking.Select(r => new
             {
@@ -803,6 +807,7 @@ public sealed partial class Room(Storage storage)
                 ride = m.Race is { } race ? Vehicle.All[race.Racers[IndexOf(r)].Ride] is var v ? new { v.Key, v.Name } : null : null, timeMs = m.Race?.TimeOf(IndexOf(r)),
                 score = m.Board!.Get(r.Id).Score, total = m.Board.Get(r.Id).Total,
                 scores = active.Completed.Select(x => x.Scores.Get(r.Id).Score).ToArray(),
+                lengthNm = m.Drawing?.LengthNmOf(IndexOf(r)),
                 stroke = m.Drawing?.StrokeOf(IndexOf(r)), ideal = m.Drawing?.IdealOf(IndexOf(r)), angle = m.Drawing?.AngleOf(IndexOf(r)),
             }).ToArray(),
         };
@@ -896,6 +901,7 @@ public sealed partial class Room(Storage storage)
         startIn = (int)-m.DrawingMs(Stopwatch.GetTimestamp()),
         drawMs = ShapeGame.DrawMs,
         minLength = drawing.MinLength,
+        drawing.Vsem,
         target = drawing.Target,
         phase = drawing.Phase,
         actors = m.Slots.Select((s, i) => new { s.Id, s.Name, s.Look, drawn = drawing.Drawn(i) }),

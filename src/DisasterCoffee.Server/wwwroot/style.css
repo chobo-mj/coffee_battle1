@@ -306,3 +306,26 @@ button.recap-line span:last-child { color: #ffe38a; }
   .recap-info { font-size: 14px; }
   .recap-head button, .recap-actions button { padding: 3px 10px; }
 }
+
+/* VSEM의 아래쪽 눈금은 실제 그림과 같은 좌표계에서 그린다. */
+.vsem .measure-label { color: #a0e6ce; font-size: clamp(16px, 1.6vw, 26px); }
+.vsem .measure-target { font-size: min(4.3vw, 8.4vh); line-height: 1.25; white-space: nowrap; }
+.vsem .measure-rule { font-size: clamp(15px, 1.5vw, 23px); word-break: keep-all; max-width: 12em; }
+.vsem .measure-limit { color: #ffda70; font-size: clamp(13px, 1.2vw, 20px); }
+.vsem .shapecount { font-size: min(15vw, 26vh); }
+.vsem .shapehint { font-size: clamp(14px, 1.35vw, 20px); word-break: keep-all; }
+.vsem .mypoints { top: 8%; bottom: auto; }
+.vsem .mypoints b { font-size: min(6vw, 9vh); }
+.vsem .mypoints span { font-size: clamp(14px, 1.6vw, 22px); }
+#hostAuto[aria-pressed=true] { background: #def5e7; border-color: var(--mint); }
+.recap-actions { flex-wrap: wrap; }
+.recap-actions .extend-round, .recap-actions .skip-round, .recap-actions .refuse {
+  padding: .34em 1.1em; font-size: clamp(17px, 3vh, 25px); border: 2px solid #fff3;
+}
+.recap-actions .extend-round { background: var(--gold); color: var(--ink); }
+.recap-actions .skip-round { background: #227e65; }
+.recap-actions button:disabled { opacity: .8; }
+@media (max-height: 520px) {
+  .vsem .shapeside { gap: 4px; }
+  .recap-actions { gap: 6px; }
+}

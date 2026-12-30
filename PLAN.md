@@ -1,6 +1,6 @@
 # Disaster Coffee — 구축 계획 v0.1
 
-상태: v2.0.0 구현 및 Windows PC 한 대에서 검증. 사내망 실측 전(아래 진행 기록 참고). 대상: Windows 11 23H2·24H2, 사내 폐쇄망. 기존 투표 서비스의 8080 운영 경험을 활용하되 일반 HTTP 연결 성공을 WebSocket 성공으로 간주하지 않는다.
+상태: v2.1.0 구현 및 Windows PC 한 대에서 검증. 사내망 실측 전(아래 진행 기록 참고). 대상: Windows 11 23H2·24H2, 사내 폐쇄망. 기존 투표 서비스의 8080 운영 경험을 활용하되 일반 HTTP 연결 성공을 WebSocket 성공으로 간주하지 않는다.
 
 ## 목적 및 범위
 점심 커피 내기용 2D 탑다운 실시간 환경 서바이벌. 참가자 2~50명, 직접 조작·AI 혼합·전원 AI. 한 판 30/45/60초 이하, 단판 또는 세 판 합산 점수가 낮은 K명이 커피 담당. 중도 탈락 없이 부활. 플레이어끼리 부딪힐 수 있지만 공격하거나 특정 참가자를 재난 대상으로 지정할 수 없다.
@@ -168,3 +168,16 @@
 - `node artifacts/mixed.cjs artifacts/win-x64/DisasterCoffee.exe chrome`에서 도형 → 재난 → 경마 3종 완주. 1라운드 상세 확인 후 19.8초 만에 대기실로 자동 전환, 2·3라운드는 전원 넘기기. 합계 293.28점(99.28+94+100)과 167점(0+97+70), 재경기 거절 후 기존 결과 유지, 세 게임 모두 통계 조회 성공. 전체 JS에 `node --check` 및 `git diff --check` 통과.
 - 변경 파일은 Directory.Build.props, Core(MatchConfig·Standings·World·Scoreboard), Server(Room·Room.Series·Stats·Storage·WebServer), wwwroot(host·index·style·player·race·result·shape·sound·view·음원 4개), CoreTests·ServerTests, Runner/Load, 게임·전송·화면·구조·시험 명세, README, 실행방법, 자산 출처, PLAN이다.
 - 미검증 항목은 사내 PC 간 네트워크, 정책 승인, Windows 11 23H2·24H2와 SDK 없는 새 PC, 사람과 AI의 균형이다. 실행 파일은 서명되지 않았다. 진행 중인 승부는 서버를 종료하면 이어지지 않는다. 과거에 저장되지 않은 게임 점수는 통계에서 제외한다.
+
+## v2.1.0 VSEM과 방장 화면 (2026-12-30)
+
+- [x] v2.0.0 완료 후 `codex/vsem-review` 분기. 사용자 요청으로 VSEM을 도형 그리기에 추가하고 원·네모로 이름 변경. 규칙 버전 7. 시드별 공통 문제와 12가지 기준 막대, 폭 20~80%의 목표, 금지 구역 29~38%, 기본 10칸과 보조눈금 끄기. 오른쪽 아래 막대 중심은 높이 87.3%이며 수평을 제외하고 양방향 9~18°로 기울인다.
+- [x] 한 칸 또는 폭 10% 고정 감점을 바꿔 달라는 요청에 따라 목표가 폭의 절반일 때 기존 10%를 유지하고 양끝에서 7~13%로 조절한다. 서버는 폭의 5% + 목표의 10% 이상 차이부터 0점 처리한다. 감상 시 목표 점선과 제출 실선, 오차와 기준을 표시한다.
+- [x] Edge 방장 창 최대화, 자동 참가, 감상 하단 시간 연장·스킵. 방장만 접속하고 꼴찌일 때 또는 자리를 고르지 않고 전원 미접속일 때 확인 후 재경기 1회. 투표 우회 금지. 무릎꿇기 기록 유지. 새 실행 의존성 없음.
+- [x] Windows 11 빌드 26300, Core Ultra 9 185H, 메모리 64GB, .NET SDK 10.0.405, Node 24, Chrome·Edge 159. 아래 artifacts 스크립트는 임시 로컬 검사 도구이며 배포에 포함하지 않는다.
+- `dotnet test tests/DisasterCoffee.Tests -c Release --no-restore -m:1 -p:UseSharedCompilation=false --logger "console;verbosity=detailed"`에 초기 필터 `--filter "FullyQualifiedName~Vsem|FullyQualifiedName~Solo_host"` 적용 시 4 성공, 2 실패. 자동 제출과 판정 시간을 포함해 시험 대기를 20초로 늘리고 전체 95/95 통과. 가변 기준 반영 후 별도 출력 폴더(`-p:BaseOutputPath=C:/GIT_VSCODE/coffee_battle1/artifacts/vsem-check/`)에서 98/98 통과.
+- 기울기 추가 후 `dotnet test tests/DisasterCoffee.Tests/bin/Release/net10.0/DisasterCoffee.Tests.dll --filter "FullyQualifiedName~Vsem" --logger "console;verbosity=detailed"` 7/7 통과. 각 2,000회 초급 60.35, 보통 75.23, 고급 90.08점. `node artifacts/tilt_check.mjs`에서 3개 길이 × 각도 20개 × 금지 구역 양 극단 × 눈금 유무 240/240 통과. JS 14개 `node --check` 및 `git diff --check` 통과.
+- `node artifacts/vsem.cjs src/DisasterCoffee.Server/bin/Release/net10.0/DisasterCoffee.exe chrome`에서 초기에 오차 안내의 한글 접두어를 숫자로 읽던 시험 코드 수정 후 3판 완주. 910×480과 1366×768에서 금지 영역, 눈금, 채점, 연장, 재접속, 전원 스킵과 자동 방장 꼴찌의 요청·거절 확인. `node artifacts/solo.cjs src/DisasterCoffee.Server/bin/Release/net10.0/DisasterCoffee.exe msedge` 전원 자동 방장 단독 확인 취소·재경기·재요청 숨김 통과. `python -I artifacts/measure_window.py src/DisasterCoffee.Server/bin/Release/net10.0/DisasterCoffee.exe`로 시작 옵션만 사용 시 최대화되지 않음을 확인하고 새 방장 창에 한해 최대화 후 실제 최대화 상태 확인.
+- `dotnet publish src/DisasterCoffee.Server -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:NuGetAudit=false -m:1 -p:UseSharedCompilation=false -o artifacts/v210` 성공. `node artifacts/load210.cjs`로 같은 PC에서 50명+관전 5명 30초 한 판 결과 55/55, 28.21초, 6.7Mbps, 최대 454B, 간격 P50/P95/P99/최대 34.1/35.7/36.6/43.4ms.
+- 변경 파일은 Directory.Build.props, Core(MatchConfig·ShapeGame·VsemQuestion), Server(Program·HostWindow·Room·Room.Series), wwwroot(host.html·index.html·style.css·host.js·player.js·result.js·shape.js·vsem.js), VsemTests·ServerTests, GAME_RULES·AI_SPEC·NETWORK_SPEC·UI_UX_SPEC·ARCHITECTURE·TEST_PLAN·README·실행방법·PLAN이다.
+- 실제 사내 여러 PC 사이 연결, Windows 11 23H2·24H2, 대체 브라우저의 최대화 동작 및 사람별 체감 난이도는 미검증. EXE는 서명되지 않았다.

@@ -52,26 +52,38 @@ public sealed partial class Room
     {
         lock (gate)
         {
-            if (review is not { } r || r.RoundId != roundId || client.Slot is not { } slot || slot.Client != client) return;
+            if (review is not { } r || r.RoundId != roundId) return;
+            var host = client.Role == Role.Host && watchers.Contains(client);
+            var slot = client.Slot;
+            if (slot == null ? !host : slot.Client != client) return;
             var now = Stopwatch.GetTimestamp();
             if ((!r.Summary || r.Voting) && now >= r.Until) return;
-            var id = slot.Id;
+            var id = slot?.Id;
+            var empty = host && id == null && !Connected().Any();
             switch (action)
             {
-                case "skip" when !r.Summary:
+                case "skip" when !r.Summary && empty:
+                    r.Until = now;
+                    break;
+                case "skip" when !r.Summary && id != null:
                     if (!r.Skips.Add(id)) return;
                     break;
                 case "extend" when !r.Summary && !r.Extended:
                     r.Extended = true;
                     r.Until += 20 * Stopwatch.Frequency;
-                    r.Skips.Remove(id);
+                    if (id != null) r.Skips.Remove(id);
                     break;
+                // 방장 혼자일 때만 확인 창을 거친 전용 명령을 받는다. 다른 참가자가 돌아왔으면 다시 투표해야 한다.
+                case "soloPlead" when host && r.Summary && !series!.Rematch && r.Voters == null &&
+                    (empty || id == r.Last && !Connected().Any(x => x != id)):
+                    Restart(r);
+                    return;
                 case "plead" when r.Summary && id == r.Last && !series!.Rematch && r.Voters == null:
                     r.Voters = [.. Connected().Where(x => x != id)];
                     r.Until = now + 20 * Stopwatch.Frequency;
-                    storage.RecordPlea(r.RoundId, slot.Name, false);
+                    storage.RecordPlea(r.RoundId, slot!.Name, false);
                     break;
-                case "yes" or "no" when r.Voting && r.Voters!.Contains(id):
+                case "yes" or "no" when id != null && r.Voting && r.Voters!.Contains(id):
                     if (!r.Ballots.TryAdd(id, action == "yes")) return;
                     break;
                 default: return;
@@ -96,21 +108,23 @@ public sealed partial class Room
         }
         else if (r.Voting)
         {
-            if (r.Yes >= r.Needed)
-            {
-                storage.RecordPlea(r.RoundId, slots.Single(s => s.Id == r.Last).Name, true);
-                config = series!.First;
-                series = new(config, true, series.Hosts);
-                ToLobby();
-                Save();
-                Start();
-            }
+            if (r.Yes >= r.Needed) Restart(r);
             else if (now >= r.Until || r.Voters!.Length - r.Ballots.Count + r.Yes < r.Needed)
             {
                 r.Rejected = true;
                 Changed();
             }
         }
+    }
+
+    void Restart(Review r)
+    {
+        storage.RecordPlea(r.RoundId, slots.Single(s => s.Id == r.Last).Name, true);
+        config = series!.First;
+        series = new(config, true, series.Hosts);
+        ToLobby();
+        Save();
+        Start();
     }
 
     void ToLobby()

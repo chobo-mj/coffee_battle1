@@ -9,7 +9,7 @@ Console.OutputEncoding = Encoding.UTF8;
 
 static bool Open(string file, string arguments = "")
 {
-    try { Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true }); return true; }
+    try { Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Maximized }); return true; }
     catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException or FileNotFoundException) { return false; }
 }
 
@@ -90,7 +90,9 @@ Console.WriteLine($"""
 if (!args.Contains("--no-browser"))
 {
     // Edge 앱 창으로 열면 작업 표시줄에 게임 아이콘이 나온다. Edge가 없으면 기본 브라우저로 연다.
-    if (!Open("msedge", $"--app={url}") && !Open(url)) Console.WriteLine("브라우저를 열지 못했어요. 위 주소를 직접 열어 주세요.");
+    var previous = HostWindow.OpenWindows().ToHashSet();
+    if (Open("msedge", $"--start-maximized --app={url}")) _ = HostWindow.MaximizeNewAsync(previous, stop.Token);
+    else if (!Open(url)) Console.WriteLine("브라우저를 열지 못했어요. 위 주소를 직접 열어 주세요.");
 }
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
